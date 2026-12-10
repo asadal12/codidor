@@ -98,6 +98,7 @@ const Chat = (() => {
     else if (run.step) what = `${run.step.ok === false ? 'A step failed' : 'Finished'}: ${STEP_TEXT[run.step.tool] ? STEP_TEXT[run.step.tool].toLowerCase() : run.step.tool} ${run.step.detail || ''}${run.wrote ? '. It wrote an update and is still working.' : '. Deciding what to do next…'}`;
     else what = run.wrote ? 'It wrote an update and is still working.' : 'Starting and reading the chat…';
     const counts = [run.steps ? `${run.steps} step${run.steps > 1 ? 's' : ''}` : '', run.files.size ? `${run.files.size} file${run.files.size > 1 ? 's' : ''} changed` : ''].filter(Boolean).join(' · ');
+    if (run.steering) what = 'Stopping it. Everything it did so far is kept, then your message is sent…';
     const hint = quiet > 90000 ? `No new output for ${ago(quiet)}. It is still running: builds, installs and big tasks can take a while. Press Stop if you want to end it.` : '';
     bar.classList.remove('hidden'); bar.style.setProperty('--ai', run.color);
     bar.innerHTML = '';
@@ -156,17 +157,21 @@ const Chat = (() => {
       el('div', { class: 'body' }, m.content),
       el('div', { class: 'actions' }, el('button', { html: icon('copy') + 'Copy', onclick: () => navigator.clipboard.writeText(m.content).then(() => toast('Copied')) }), el('button', { html: icon('edit') + 'Edit', onclick: () => { $('#input').value = m.content; autosize(); $('#input').focus(); } })));
     const body = el('div', { class: 'body' });
-    if (m.error) body.textContent = m.content; else body.innerHTML = md(m.content);
+    if (m.error) body.textContent = m.content;
+    else if (m.stopped && !m.content) body.append(el('p', { class: 'muted' }, 'Stopped before it wrote an answer. The steps above are kept and the AI will see them.'));
+    else body.innerHTML = md(m.content);
     const actions = el('div', { class: 'actions' });
     if (!m.error) actions.append(el('button', { html: icon('copy') + 'Copy', onclick: () => navigator.clipboard.writeText(m.content).then(() => toast('Copied')) }));
+    if (isLast && m.stopped) actions.append(el('button', { class: 'primary', title: 'Let it carry on from where you stopped it', onclick: () => sendText('Continue where you stopped.') }, 'Continue'));
     if (isLast) actions.append(el('button', { html: icon('retry') + `Ask ${esc((App.prov($('#provider').value) || {}).name || 'again')}`, title: 'Answer the last message again with the selected AI', onclick: () => send(true) }));
     if (m.error && /outdated/i.test(m.content)) actions.append(el('button', { class: 'primary', onclick: () => Accounts.update('claude') }, 'Update Claude Code'));
     if (m.error && /model/i.test(m.content)) actions.append(el('button', { onclick: () => { $('#model').focus(); toast('Pick a model in the list under the chat box.'); } }, 'Pick another model'));
     else if (m.error && /install|sign/i.test(m.content)) actions.append(el('button', { onclick: () => { document.body.classList.remove('side-hidden'); setView('accounts'); } }, 'Open AI accounts'));
-    return el('div', { class: 'msg assistant' + (m.error ? ' error' : '') },
+    return el('div', { class: 'msg assistant' + (m.error ? ' error' : '') + (m.stopped ? ' stopped' : '') },
       el('div', { class: 'who' }, el('span', { style: `color:${m.error ? 'var(--danger)' : colorOf(m.providerId)}` }, m.error ? 'No answer' : (m.providerName || 'AI')),
         m.agentName ? el('span', { class: 'agent-tag', style: `border-color:${m.agentColor || 'var(--line)'}` }, m.agentName) : null,
         m.mode && m.mode !== 'ask' && !m.error ? el('span', { class: 'mode-tag' }, m.mode === 'full' ? 'full access' : 'edit') : null,
+        m.stopped ? el('span', { class: 'stop-tag', title: 'You stopped this answer. Everything it did and wrote so far is kept, and the next AI sees it.' }, 'Stopped') : null,
         el('span', { class: 'mdl' }, metaLine(m)), m.ctx ? ctxTag(m.ctx) : null,
         el('span', { class: 'time' }, m.at ? fmtTime(m.at) : '')),
       thoughtBlock(m.thoughts), activityBlock(m.activity), body, actions);
@@ -479,9 +484,26 @@ const Chat = (() => {
     try { App.agents = await C.agents.list(App.folder || null); } catch (_) { App.agents = []; }
     renderAgents(); if (typeof Agents !== 'undefined') { Agents.render(); Agents.detect(); }
   }
+  // Correct the AI while it works: Enter stops it (its work is kept) and sends your message right after.
+  let steer = null;
+  function sendText(t) { $('#input').value = t; autosize(); send(); }
+  function syncSendBtn() {
+    const has = !!$('#input').value.trim();
+    $('#send').classList.toggle('hidden', busy && !has);
+    $('#send').title = busy ? 'Stop the AI (its work is kept) and send this instead' : 'Send (Enter)';
+    $('#send').classList.toggle('steer', busy && has);
+  }
   async function send(retry = false) {
-    if (busy) return;
     const input = $('#input');
+    if (busy) {
+      const t = input.value.trim();
+      if (!t || !session || steer !== null) return;
+      steer = t; input.value = ''; autosize(); syncSendBtn();
+      status('Stopping and sending your message…');
+      if (run) { run.steering = true; paintBar(); }
+      C.ai.cancel(session.id);
+      return;
+    }
     const content = input.value.trim();
     if (!retry && !content) return;
     const providerId = $('#provider').value;
@@ -506,9 +528,12 @@ const Chat = (() => {
       if (live) { live.node.remove(); live = null; }
       toast(clean(e));
       if (!retry && content && !input.value) { input.value = content; autosize(); }
-    } finally { setBusy(false); $('#stAI').textContent = ''; updateStatusAI(); if (run) { run = null; paintBar(); clearInterval(runTimer); runTimer = 0; } }
+    } finally {
+      setBusy(false); $('#stAI').textContent = ''; updateStatusAI(); if (run) { run = null; paintBar(); clearInterval(runTimer); runTimer = 0; }
+      if (steer !== null) { status(''); const t = steer; steer = null; const keep = input.value; sendText(t); if (keep.trim()) { input.value = keep; autosize(); } }
+    }
   }
-  function setBusy(b) { busy = b; $('#send').classList.toggle('hidden', b); $('#stop').classList.toggle('hidden', !b); $('#btnCompact').disabled = b; document.body.classList.toggle('ai-busy', b); }
+  function setBusy(b) { busy = b; syncSendBtn(); $('#input').placeholder = b ? 'Type to correct it. Enter stops it (its work is kept) and sends this instead.' : 'Ask, or describe a change…'; $('#stop').classList.toggle('hidden', !b); $('#btnCompact').disabled = b; document.body.classList.toggle('ai-busy', b); }
   async function compact() {
     if (!session || busy) return;
     if (!confirm('Ask the selected AI to summarize this chat so far? Older messages are then sent as that summary, which saves context and usage for every AI.')) return;
@@ -536,7 +561,7 @@ const Chat = (() => {
     if (b.dataset.act === 'copy') { navigator.clipboard.writeText(code); b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1200); }
     if (b.dataset.act === 'insert') Editor.insertAtCursor(code);
   });
-  $('#input').addEventListener('input', autosize);
+  $('#input').addEventListener('input', () => { autosize(); syncSendBtn(); });
   $('#input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
   $('#input').addEventListener('focus', updateAttach);
   $('#send').onclick = () => send();

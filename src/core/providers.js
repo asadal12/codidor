@@ -71,16 +71,25 @@ function workLine(activity) {
 /** One turn as the other AIs see it: the answer plus the thought process and the work behind it. */
 function turnText(m) {
   if (m.role === 'user') return m.content;
+  if (m.stopped) {
+    let t = '[The user stopped this reply before it was finished. Everything below is what was done and written up to that point.]\n';
+    if (m.thoughts) t += `<thought_process>\n${m.thoughts}\n</thought_process>\n`;
+    const w = workLine(m.activity); if (w) t += `<work_done>${w}</work_done>\n`;
+    return t + (m.content || '(no answer text yet)');
+  }
   if (m.role === 'subagent') return `[Report from subagent ${m.agentName}${m.round > 1 ? `, round ${m.round}` : ''}]\n${m.content}`;
   let t = '';
   if (m.thoughts) t += `<thought_process>\n${m.thoughts}\n</thought_process>\n`;
   const w = workLine(m.activity); if (w) t += `<work_done>${w}</work_done>\n`;
   return t + m.content;
 }
-const header = m => m.role === 'user' ? 'USER' : m.role === 'subagent' ? 'SUBAGENT' : 'ASSISTANT' + (m.providerName ? ` (${m.providerName})` : '');
+const header = m => m.role === 'user' ? 'USER' : m.role === 'subagent' ? 'SUBAGENT' : 'ASSISTANT' + (m.providerName ? ` (${m.providerName})` : '') + (m.stopped ? ' [stopped by the user]' : '');
+
+/** Messages that belong in the shared context. A stopped reply counts too, even without text. */
+const usable = m => (m.role === 'user' || m.role === 'assistant') && !m.error && (m.content || (m.stopped && ((m.activity && m.activity.length) || m.thoughts)));
 
 function contextMessages(session) {
-  let msgs = session.messages.filter(m => (m.role === 'user' || m.role === 'assistant') && !m.error && m.content);
+  let msgs = session.messages.filter(usable);
   let summary = null;
   if (session.summary && session.summary.text) {
     const idx = msgs.findIndex(m => m.id === session.summary.afterId);
@@ -135,13 +144,15 @@ function buildContext(session, provider, opts = {}) {
  *  because everything older is already in that AI's session. */
 function buildDelta(newMsgs, provider, opts = {}) {
   const now = nowText({ ...opts, canAct: provider.type === 'cli' && !!opts.folder });
-  const others = newMsgs.filter(m => m.role !== 'user');
+  const own = m => m.stopped && m.providerId === provider.id;
+  const others = newMsgs.filter(m => m.role !== 'user' && !own(m));
   const lines = [];
   if (others.length) lines.push('(Codidor) Other assistants worked in this shared conversation since your last reply. Here is everything new, in order:', '');
+  else if (newMsgs.some(own)) lines.push('(Codidor) The user stopped your last reply before it was finished. Here is what you had done so far, and what the user said after:', '');
   for (const m of newMsgs) lines.push(`### ${header(m)}`, turnText(m), '');
   if (opts.extraUser) lines.push('### USER', opts.extraUser, '');
   if (now) lines.push('### NOW', now, '');
-  lines.push(others.length || opts.extraUser ? 'Reply to the latest USER message.' : '');
+  lines.push(others.length || opts.extraUser || newMsgs.some(own) ? 'Reply to the latest USER message.' : '');
   const transcript = lines.join('\n').trim();
   return { system: '', messages: [{ role: 'user', content: transcript }], transcript, resumed: true, chars: transcript.length };
 }
@@ -214,7 +225,8 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     // Structured output (Claude Code stream-json / Codex --json): show each step live, keep the final answer.
     const S = { buf: '', final: null, text: '', err: null, usage: null, model: null, thoughts: [], sid: '' };
-    const think = t => { t = String(t || '').trim(); if (!t) return; S.thoughts.push(t); act('Think', t.split('\n').find(l => l.trim()).replace(/[*_#]/g, '').trim()); };
+    const think = t => { t = String(t || '').trim(); if (!t) return; S.thoughts.push(t); act('Think', t.split('\n').find(l => l.trim()).replace(/[*_#]/g, '').trim()); onActivity && onActivity({ tool: '_thought', text: t }); };
+    const gotSid = id => { if (id && id !== S.sid) { S.sid = id; onActivity && onActivity({ tool: '_sid', sid: id }); } };
     const rel = f => { f = String(f || ''); return cwd && f.toLowerCase().startsWith(String(cwd).toLowerCase()) ? f.slice(cwd.length).replace(/^[\\/]/, '') : f; };
     const act = (tool, detail) => { onActivity && onActivity({ tool, detail: String(detail || '').replace(/\s+/g, ' ').slice(0, 200) }); };
     const claudeTool = (n, i) => {
@@ -232,7 +244,7 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
     };
     const handle = ev => {
       if (streamKind === 'claude') {
-        if (ev.session_id) S.sid = ev.session_id;
+        if (ev.session_id) gotSid(ev.session_id);
         if (ev.type === 'system' && ev.subtype === 'init') { S.model = ev.model || S.model; onActivity && onActivity({ tool: 'model', detail: S.model }); }
         else if (ev.type === 'user' && ev.message && Array.isArray(ev.message.content) && ev.message.content.some(c => c.type === 'tool_result')) {
           const bad = ev.message.content.some(c => c.type === 'tool_result' && c.is_error);
@@ -252,7 +264,7 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
         }
       } else {
         const it = ev.item || {};
-        if (ev.type === 'thread.started' && ev.thread_id) S.sid = ev.thread_id;
+        if (ev.type === 'thread.started' && ev.thread_id) gotSid(ev.thread_id);
         if (ev.type === 'item.started' && it.type === 'command_execution') act('Run', it.command);
         else if (ev.type === 'item.completed' && it.type === 'command_execution') onActivity && onActivity({ tool: '_end', ok: it.exit_code === undefined || it.exit_code === 0, code: it.exit_code });
         else if (ev.type === 'item.completed' && it.type === 'file_change') for (const ch of it.changes || []) act(ch.kind === 'add' ? 'Write' : ch.kind === 'delete' ? 'Delete' : 'Edit', rel(ch.path));
@@ -409,4 +421,4 @@ function runProvider(p, ctx, opts) {
   }
 }
 
-module.exports = { runProvider, buildContext, buildDelta, systemText, contextMessages, ProviderError };
+module.exports = { runProvider, buildContext, buildDelta, systemText, contextMessages, usable, ProviderError };

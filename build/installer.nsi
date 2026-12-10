@@ -6,7 +6,7 @@ SetCompressorDictSize 64
 
 !define APPNAME "Codidor"
 !ifndef VERSION
-  !define VERSION "0.7.1"
+  !define VERSION "0.7.2"
 !endif
 !ifndef SRCDIR
   !define SRCDIR "..\dist\win-unpacked"

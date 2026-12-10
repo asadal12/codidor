@@ -8,7 +8,7 @@ Codidor fixes that for me. It's a small code editor for Windows where all three 
 
 ## Download
 
-Get `Codidor-Setup-0.7.1.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
+Get `Codidor-Setup-0.7.2.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
 
 The installer isn't code-signed yet, so Windows will probably show "Windows protected your PC". Click **More info** and then **Run anyway**.
 
@@ -46,7 +46,7 @@ To save tokens, nothing is sent twice. When an AI answers again, it continues it
 - Edit: it can change files in your folder
 - Full: it can also run commands like builds and tests
 
-You can see every file it reads or edits and every command it runs while it works.
+You can see every file it reads or edits and every command it runs while it works. If it goes the wrong way, just type a correction and press Enter: Codidor stops it, keeps everything it did and wrote so far, and sends your message. The Stop button keeps its work too, and **Continue** lets it carry on.
 
 ![Picking AI, model and effort](docs/screenshots/picker.png)
 

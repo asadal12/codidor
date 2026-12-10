@@ -544,3 +544,8 @@ details.thoughts .thought-text { white-space: pre-wrap; font-size: 12px; line-he
 .live-bar .lb-hint { color: var(--warn); font-size: 12px; }
 @keyframes lbpulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .live-bar .lb-dot { animation: none; } }
+
+/* Stopped answers and correcting the AI while it works */
+.who .stop-tag { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--warn); color: var(--warn); }
+.msg.assistant.stopped .body > p.muted { font-style: italic; }
+#send.steer { background: var(--warn); color: #1B1E29; }
