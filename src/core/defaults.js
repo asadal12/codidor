@@ -9,12 +9,15 @@
 //   stdin  -> conversation is piped to standard input
 //   arg    -> conversation is passed as the prompt argument (falls back to file when too long)
 //   file   -> conversation is written to a file the AI is told to read
+// resumeArgs: how to continue the AI's own saved session ({sid}); resumePromptMode: prompt mode when continuing
 
 function defaultConfig() {
   return {
     version: 3,
     autoSwitch: true,
     cooldownMinutes: 60,
+    reuseSessions: true,   // an AI that answers again only gets what is new since its last reply
+    teamRounds: 3,         // how many rounds team agents may talk to each other (1 = no discussion)
     defaultProvider: 'claude',
     defaultMode: 'edit',
     order: ['claude', 'codex', 'agy', 'anthropic-api', 'openai-api', 'gemini-api', 'openrouter-api', 'ollama'],
@@ -23,21 +26,21 @@ function defaultConfig() {
         id: 'claude', name: 'Claude', type: 'cli', enabled: true, color: '#d97757', account: 'claude',
         command: 'claude', args: ['-p', '{mode}', '{instruction}'], promptMode: 'stdin',
         modeArgs: { ask: [], edit: ['--permission-mode', 'acceptEdits'], full: ['--dangerously-skip-permissions'] },
-        model: '', effort: '', modelArgs: ['--model', '{model}'], effortArgs: ['--effort', '{effort}'], models: 'claude', stream: 'claude',
+        model: '', effort: '', modelArgs: ['--model', '{model}'], effortArgs: ['--effort', '{effort}'], models: 'claude', stream: 'claude', resumeArgs: ['--resume', '{sid}'],
         timeoutSec: 1800, maxContextChars: 600000
       },
       {
         id: 'codex', name: 'ChatGPT', type: 'cli', enabled: true, color: '#10a37f', account: 'codex',
         command: 'codex', args: ['exec', '--skip-git-repo-check', '{mode}', '{instruction}'], promptMode: 'stdin',
         modeArgs: { ask: ['--sandbox', 'read-only'], edit: ['--sandbox', 'workspace-write'], full: ['--dangerously-bypass-approvals-and-sandbox'] },
-        model: '', effort: '', modelArgs: ['-m', '{model}'], effortArgs: ['-c', 'model_reasoning_effort={effort}'], models: 'codex', stream: 'codex',
+        model: '', effort: '', modelArgs: ['-m', '{model}'], effortArgs: ['-c', 'model_reasoning_effort={effort}'], models: 'codex', stream: 'codex', resumeArgs: ['resume', '{sid}'], resumePromptMode: 'arg',
         timeoutSec: 1800, maxContextChars: 600000
       },
       {
         id: 'agy', name: 'Gemini', type: 'cli', enabled: true, color: '#4285f4', account: 'agy',
         command: 'agy', args: ['-p', '{instruction}', '{mode}'], promptMode: 'arg',
         modeArgs: { ask: ['--mode', 'plan'], edit: ['--mode', 'accept-edits'], full: ['--dangerously-skip-permissions'] },
-        model: '', effort: '', modelArgs: ['--model', '{model}'], effortArgs: ['--effort', '{effort}'], models: 'agy',
+        model: '', effort: '', modelArgs: ['--model', '{model}'], effortArgs: ['--effort', '{effort}'], models: 'agy', resumeArgs: ['--conversation', '{sid}'], sessionFrom: 'agy-cache',
         timeoutSec: 1800, maxContextChars: 1500000
       },
       {

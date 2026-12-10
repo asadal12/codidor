@@ -16,22 +16,26 @@ const Chat = (() => {
     if (ev.type === 'session') { session = ev.session; render(); }
     else if (ev.type === 'team') {
       teamBox = el('div', { class: 'teamrun' }, el('div', { class: 'tr-head' }, `👥 ${ev.members.length} subagent${ev.members.length > 1 ? 's' : ''} working in parallel…`));
+      teamBox.dataset.rounds = ev.rounds || 1;
       for (const m of ev.members) teamBox.append(el('div', { class: 'tr-item', 'data-key': m.key }, el('i', { style: `background:${m.color || '#888'}` }), el('b', {}, m.name), el('span', { class: 'st' }, 'waiting…')));
       box.append(teamBox); box.scrollTop = box.scrollHeight;
     }
     else if (ev.type === 'sub' && teamBox) {
       const it = teamBox.querySelector(`[data-key="${CSS.escape(ev.key)}"] .st`); if (!it) return;
-      if (ev.state === 'working') it.textContent = `${ev.provider} is working…`;
+      if (ev.state === 'working') { it.textContent = ev.round > 1 ? `${ev.provider} is reading the notes…` : `${ev.provider} is working…`; it.className = 'st'; }
+      if (ev.state === 'quiet') { it.textContent = 'nothing to add'; it.className = 'st ok'; }
       if (ev.state === 'switch') it.textContent = ev.text;
-      if (ev.state === 'done') { it.textContent = `✓ done (${ev.provider})`; it.className = 'st ok'; }
+      if (ev.state === 'done') { it.textContent = ev.round > 1 ? `✓ replied (${ev.provider})` : `✓ done (${ev.provider})`; it.className = 'st ok'; }
       if (ev.state === 'error') { it.textContent = '✗ ' + ev.text.slice(0, 120); it.className = 'st bad'; }
     }
+    else if (ev.type === 'round' && teamBox && ev.round > 1) { teamBox.querySelector('.tr-head').textContent = `👥 Round ${ev.round} of ${ev.of}: the subagents are reading each other's notes…`; }
+    else if (ev.type === 'context' && live) { live.ctx = ev; live.who.querySelector('.ctx').replaceWith(ctxTag(ev)); }
     else if (ev.type === 'leadStart' && teamBox) { teamBox.querySelector('.tr-head').textContent = '👥 Subagents finished. The lead is combining their work…'; }
     else if (ev.type === 'start') {
       if (live) live.node.remove();
       liveText = '';
       const body = el('div', { class: 'body' }, el('span', { class: 'typing' }, el('b'), el('b'), el('b')));
-      const who = el('div', { class: 'who' }, el('span', { style: `color:${ev.color}` }, ev.name), el('span', { class: 'mdl' }), el('span', { class: 'time' }, 'working…'));
+      const who = el('div', { class: 'who' }, el('span', { style: `color:${ev.color}` }, ev.name), el('span', { class: 'mdl' }), el('span', { class: 'ctx' }), el('span', { class: 'time' }, 'working…'));
       const acts = el('div', { class: 'activity live' });
       live = { node: el('div', { class: 'msg assistant', style: `--rail:${ev.color}` }, who, acts, body), body, who, acts, n: 0 };
       box.append(live.node); box.scrollTop = box.scrollHeight;
@@ -68,6 +72,20 @@ const Chat = (() => {
     const summary = [`${list.length} step${list.length > 1 ? 's' : ''}`, files.size ? `${files.size} file${files.size > 1 ? 's' : ''} changed` : '', cmds ? `${cmds} command${cmds > 1 ? 's' : ''}` : '', subs ? `${subs} subagent${subs > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
     return el('details', { class: 'activity', open: open || undefined }, el('summary', {}, summary), ...list.map(actLine));
   }
+  const ktok = c => { const t = Math.max(1, Math.round(c / 4)); return t >= 1000 ? (t / 1000).toFixed(t >= 10000 ? 0 : 1) + 'k' : String(t); };
+  /** How much Codidor sent for this answer. A continued session only gets what is new. */
+  function ctxTag(c) {
+    if (!c || !c.sent) return el('span', { class: 'ctx' });
+    const saved = c.resumed && c.full > c.sent;
+    return el('span', { class: 'ctx' + (saved ? ' saved' : ''), title: saved
+      ? `This AI continued its own session, so Codidor only sent what was new: about ${ktok(c.sent)} tokens instead of ${ktok(c.full)} for the whole chat. It still knows the whole chat.`
+      : `Codidor sent the whole chat: about ${ktok(c.sent)} tokens.` }, saved ? `${ktok(c.sent)} tok sent · saved ${ktok(c.full - c.sent)}` : `${ktok(c.sent)} tok sent`);
+  }
+  /** The AI's own reasoning. The other AIs get it too, so they know why things were done. */
+  function thoughtBlock(t) {
+    if (!t) return null;
+    return el('details', { class: 'activity thoughts' }, el('summary', {}, 'Thought process'), el('div', { class: 'thought-text' }, t));
+  }
   const modelName = (pid, id) => {
     if (!id) return '';
     const info = App.models[pid]; const hit = info && info.models.find(x => x.id === id);
@@ -82,8 +100,8 @@ const Chat = (() => {
       m.kind === 'model' && m.pid === 'claude' ? el('button', { class: 'small', style: 'margin-left:6px', onclick: () => Accounts.update('claude') }, 'Update Claude Code') : null);
     if (m.role === 'subagent') {
       const d = el('details', { class: 'sub' + (m.error ? ' error' : '') },
-        el('summary', {}, el('i', { style: `background:${colorOf(m.providerId)}` }), `Subagent: ${m.agentName}`, el('span', { class: 'muted' }, ` · ${m.providerName}${m.model ? ' · ' + modelName(m.providerId, m.model) : ''}${m.error ? ' · failed' : ''}`)),
-        el('div', { class: 'body', html: m.error ? esc(m.content) : md(m.content) }));
+        el('summary', {}, el('i', { style: `background:${colorOf(m.providerId)}` }), m.round > 1 ? `${m.agentName} replied` : `Subagent: ${m.agentName}`, el('span', { class: 'muted' }, ` · ${m.round ? `round ${m.round} · ` : ''}${m.providerName}${m.model ? ' · ' + modelName(m.providerId, m.model) : ''}${m.error ? ' · failed' : ''}`)),
+        el('div', { class: 'body', html: m.error ? esc(m.content) : md(m.content).replace(/(^|[\s(>])@([A-Za-z][\w-]{1,40})/g, '$1<span class="mention">@$2</span>') }));
       return el('div', { class: 'msg' }, d);
     }
     if (m.role === 'user') return el('div', { class: 'msg user' },
@@ -102,9 +120,9 @@ const Chat = (() => {
       el('div', { class: 'who' }, el('span', { style: `color:${m.error ? 'var(--danger)' : colorOf(m.providerId)}` }, m.error ? 'No answer' : (m.providerName || 'AI')),
         m.agentName ? el('span', { class: 'agent-tag', style: `border-color:${m.agentColor || 'var(--line)'}` }, m.agentName) : null,
         m.mode && m.mode !== 'ask' && !m.error ? el('span', { class: 'mode-tag' }, m.mode === 'full' ? 'full access' : 'edit') : null,
-        el('span', { class: 'mdl' }, metaLine(m)),
+        el('span', { class: 'mdl' }, metaLine(m)), m.ctx ? ctxTag(m.ctx) : null,
         el('span', { class: 'time' }, m.at ? fmtTime(m.at) : '')),
-      activityBlock(m.activity), body, actions);
+      thoughtBlock(m.thoughts), activityBlock(m.activity), body, actions);
   }
   function render() {
     const box = $('#messages');
@@ -309,11 +327,18 @@ const Chat = (() => {
     let msgs = session.messages.filter(m => (m.role === 'user' || m.role === 'assistant') && !m.error);
     let chars = 0;
     if (session.summary) { const i = msgs.findIndex(m => m.id === session.summary.afterId); if (i >= 0) { msgs = msgs.slice(i + 1); chars += session.summary.text.length; } }
-    chars += msgs.reduce((a, m) => a + m.content.length, 0);
-    const p = App.prov($('#provider').value); const max = p ? Number(p.maxContextChars) || 300000 : 0;
+    const size = m => m.content.length + (m.thoughts ? m.thoughts.length : 0);
+    chars += msgs.reduce((a, m) => a + size(m), 0);
+    const pid = $('#provider').value;
+    const p = App.prov(pid); const max = p ? Number(p.maxContextChars) || 300000 : 0;
     const k = n => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n);
-    $('#ctxMeter').textContent = chars ? `${k(Math.round(chars / 4))} tok` : '';
-    $('#ctxMeter').title = `Shared context ≈ ${k(Math.round(chars / 4))} tokens` + (max ? ` of ~${k(Math.round(max / 4))} for this AI` : '') + '. Use ⇊ to compact.';
+    // If this AI has its own session for this chat, it only gets what is new next time.
+    const s = session.seen && session.seen[pid]; const at = s ? msgs.findIndex(m => m.id === s.lastId) : -1;
+    const next = at >= 0 && App.config.reuseSessions !== false ? msgs.slice(at + 1).reduce((a, m) => a + size(m), 0) : chars;
+    $('#ctxMeter').textContent = !chars ? '' : at >= 0 && next < chars ? `↻ ${next ? k(Math.round(next / 4)) + ' tok' : 'up to date'}` : `${k(Math.round(chars / 4))} tok`;
+    $('#ctxMeter').title = at >= 0 && next < chars
+      ? `${p ? p.name : 'This AI'} continues its own session, so the next message only sends what is new: about ${k(Math.round(next / 4))} tokens plus your message. The whole chat is ≈ ${k(Math.round(chars / 4))} tokens.`
+      : `The whole shared chat is ≈ ${k(Math.round(chars / 4))} tokens` + (max ? ` of ~${k(Math.round(max / 4))} for this AI` : '') + '. Use ⇊ to compact.';
     $('#ctxMeter').style.color = max && chars > max * 0.8 ? 'var(--danger)' : '';
   }
   function updateAttach() {

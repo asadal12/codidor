@@ -27,6 +27,8 @@ const Settings = (() => {
     body.append(el('section', { class: 'card' }, el('h3', {}, 'Switching between AIs'),
       el('label', { class: 'row' }, el('input', { type: 'checkbox', checked: draft.autoSwitch, onchange: e => draft.autoSwitch = e.target.checked }), 'Auto-switch to the next AI when one runs out of usage or fails'),
       el('label', { class: 'row' }, 'Skip an AI that ran out of usage for', el('input', { type: 'number', min: 1, value: draft.cooldownMinutes, style: 'width:80px', oninput: e => draft.cooldownMinutes = Number(e.target.value) }), 'minutes'),
+      el('label', { class: 'row' }, el('input', { type: 'checkbox', checked: draft.reuseSessions !== false, onchange: e => draft.reuseSessions = e.target.checked }), 'Save tokens: when an AI answers again, only send it what is new since its last reply (it keeps the rest in its own session)'),
+      el('label', { class: 'row' }, 'Team agents may talk to each other for up to', el('input', { type: 'number', min: 1, max: 5, value: draft.teamRounds || 3, style: 'width:64px', oninput: e => draft.teamRounds = Math.max(1, Math.min(5, Number(e.target.value) || 1)) }), 'rounds'),
       el('label', { class: 'row' }, 'Default AI for new chats', defSel),
       el('label', { class: 'row' }, 'Default permission in a folder', modeSel),
       el('button', { onclick: async () => { App.cooldowns = await C.ai.clearCooldowns(); Chat.renderProviders(); toast('All AIs marked available again.'); } }, 'Reset “out of usage” marks')));

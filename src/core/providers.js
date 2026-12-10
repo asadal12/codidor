@@ -41,14 +41,43 @@ const MODE_TEXT = {
   full: 'MODE: FULL ACCESS. You may edit files and run commands in the project folder (build, test, install) to complete the task. After finishing, briefly list what you did.'
 };
 
-function preamble({ folder, activeFile, selection, mode, canAct }) {
-  let s = `You are one of several AI assistants (for example Claude, ChatGPT and Gemini) taking turns in ONE shared conversation with the same user inside Codidor, a code editor. The user switches between assistants, e.g. when one runs out of usage. Earlier assistant turns may have been written by a different model: treat them as your own previous turns and continue seamlessly with the same context, decisions and code. Do not comment on the switch. Reply in Markdown. Never claim that you ran agents, tools, tests or commands, or changed files, unless you actually did it in this turn; if you can't do something, say so plainly.`;
+// The start of every prompt stays the same from turn to turn, so the AI companies can reuse their cache.
+// Things that change each turn (mode, open file, selection) go at the very end.
+function preamble({ folder, canAct }) {
+  let s = `You are one of several AI assistants (for example Claude, ChatGPT and Gemini) taking turns in ONE shared conversation with the same user inside Codidor, a code editor. The user switches between assistants, e.g. when one runs out of usage. Earlier assistant turns may have been written by a different model: treat them as your own previous turns, including their thought process and the work they did, and continue seamlessly with the same context, decisions and code. Do not repeat work that was already done and do not comment on the switch. Reply in Markdown. Never claim that you ran agents, tools, tests or commands, or changed files, unless you actually did it in this turn; if you can't do something, say so plainly.`;
   if (folder) s += `\n\nThe user's project folder is: ${folder}` + (canAct ? ' (this is your current working directory).' : '.');
-  if (activeFile) s += `\nThe file currently open in the editor: ${activeFile}`;
-  if (selection) s += `\nThe user has selected this code in that file:\n\`\`\`\n${selection.slice(0, 20000)}\n\`\`\``;
-  if (canAct) s += `\n\n${MODE_TEXT[mode] || MODE_TEXT.ask}`;
   return s;
 }
+function nowText({ activeFile, selection, mode, canAct, turnExtra }) {
+  const out = [];
+  if (turnExtra) out.push(turnExtra);
+  if (canAct) out.push(MODE_TEXT[mode] || MODE_TEXT.ask);
+  if (activeFile) out.push(`The file currently open in the editor: ${activeFile}`);
+  if (selection) out.push(`The user has selected this code in that file:\n\`\`\`\n${selection.slice(0, 20000)}\n\`\`\``);
+  return out.join('\n');
+}
+
+// What an assistant did, in a few words per step, so the next AI knows without redoing it.
+function workLine(activity) {
+  if (!activity || !activity.length) return '';
+  const VERB = { Read: 'read', Edit: 'edited', MultiEdit: 'edited', Write: 'wrote', Delete: 'deleted', Run: 'ran', Search: 'searched', Find: 'found', Web: 'web', Subagent: 'subagent', Plan: 'plan', Skill: 'skill', MCP: 'tool' };
+  const seen = new Set(); const parts = [];
+  for (const a of activity) {
+    if (!VERB[a.tool] || !a.detail) continue;
+    const t = `${VERB[a.tool]} ${a.detail}`; if (seen.has(t)) continue; seen.add(t); parts.push(t);
+  }
+  return parts.join('; ');
+}
+/** One turn as the other AIs see it: the answer plus the thought process and the work behind it. */
+function turnText(m) {
+  if (m.role === 'user') return m.content;
+  if (m.role === 'subagent') return `[Report from subagent ${m.agentName}${m.round > 1 ? `, round ${m.round}` : ''}]\n${m.content}`;
+  let t = '';
+  if (m.thoughts) t += `<thought_process>\n${m.thoughts}\n</thought_process>\n`;
+  const w = workLine(m.activity); if (w) t += `<work_done>${w}</work_done>\n`;
+  return t + m.content;
+}
+const header = m => m.role === 'user' ? 'USER' : m.role === 'subagent' ? 'SUBAGENT' : 'ASSISTANT' + (m.providerName ? ` (${m.providerName})` : '');
 
 function contextMessages(session) {
   let msgs = session.messages.filter(m => (m.role === 'user' || m.role === 'assistant') && !m.error && m.content);
@@ -60,21 +89,30 @@ function contextMessages(session) {
   return { msgs, summary };
 }
 
-/** Build the shared context for one AI, trimmed to its budget. */
+/** The stable part of the prompt. Its hash tells us whether an AI's saved session still matches. */
+function systemText(provider, opts) {
+  let system = preamble({ folder: opts.folder, canAct: provider.type === 'cli' && !!opts.folder });
+  if (opts.extraSystem) system += `\n\n${opts.extraSystem}`;
+  return system;
+}
+
+/** Build the whole shared context for an AI that joins the chat (or has no session to continue). */
 function buildContext(session, provider, opts = {}) {
   const budget = Number(provider.maxContextChars) || 300000;
   let { msgs, summary } = contextMessages(session);
   if (opts.extraUser) msgs = msgs.concat([{ role: 'user', content: opts.extraUser }]);
   const merged = [];
   for (const m of msgs) {
+    const role = m.role === 'user' ? 'user' : 'assistant';
     const last = merged[merged.length - 1];
-    if (last && last.role === m.role) last.content += '\n\n' + m.content;
-    else merged.push({ role: m.role, content: m.content, by: m.providerName });
+    const text = turnText(m);
+    if (last && last.role === role) { last.content += '\n\n' + text; last.parts.push({ h: header(m), text }); }
+    else merged.push({ role, content: text, parts: [{ h: header(m), text }] });
   }
-  let system = preamble({ ...opts, canAct: provider.type === 'cli' && !!opts.folder });
-  if (opts.extraSystem) system += `\n\n${opts.extraSystem}`;
+  let system = systemText(provider, opts);
   if (summary) system += `\n\nSummary of the earlier part of this conversation:\n${summary}`;
-  let used = system.length, start = merged.length;
+  const now = nowText({ ...opts, canAct: provider.type === 'cli' && !!opts.folder });
+  let used = system.length + now.length, start = merged.length;
   for (let i = merged.length - 1; i >= 0; i--) {
     const len = merged[i].content.length + 40;
     if (used + len > budget && i < merged.length - 1) break;
@@ -84,23 +122,57 @@ function buildContext(session, provider, opts = {}) {
   const trimmed = start > 0;
   while (kept.length > 1 && kept[0].role !== 'user') kept = kept.slice(1);
   if (trimmed) system += '\n\n(Older messages were left out to fit your context window.)';
+  const messages = kept.map(({ role, content }) => ({ role, content }));
+  if (now && messages.length && messages[messages.length - 1].role === 'user') messages[messages.length - 1].content += `\n\n---\n${now}`;
   const transcript = ['<system>', system, '</system>', '',
-    ...kept.map(m => `### ${m.role === 'user' ? 'USER' : 'ASSISTANT' + (m.by ? ` (${m.by})` : '')}\n${m.content}\n`),
+    ...kept.flatMap(m => m.parts.map(p => `### ${p.h}\n${p.text}\n`)),
+    now ? `### NOW\n${now}\n` : '',
     '### (Write the next ASSISTANT reply now.)'].join('\n');
-  return { system, messages: kept.map(({ role, content }) => ({ role, content })), transcript, trimmed, chars: used };
+  return { system, messages, transcript, trimmed, chars: transcript.length };
+}
+
+/** For an AI that continues its own session: only what is new since its last reply. Nothing is lost,
+ *  because everything older is already in that AI's session. */
+function buildDelta(newMsgs, provider, opts = {}) {
+  const now = nowText({ ...opts, canAct: provider.type === 'cli' && !!opts.folder });
+  const others = newMsgs.filter(m => m.role !== 'user');
+  const lines = [];
+  if (others.length) lines.push('(Codidor) Other assistants worked in this shared conversation since your last reply. Here is everything new, in order:', '');
+  for (const m of newMsgs) lines.push(`### ${header(m)}`, turnText(m), '');
+  if (opts.extraUser) lines.push('### USER', opts.extraUser, '');
+  if (now) lines.push('### NOW', now, '');
+  lines.push(others.length || opts.extraUser ? 'Reply to the latest USER message.' : '');
+  const transcript = lines.join('\n').trim();
+  return { system: '', messages: [{ role: 'user', content: transcript }], transcript, resumed: true, chars: transcript.length };
 }
 
 // ---------- CLI (subscription) providers ----------
+/** Antigravity remembers the last conversation per folder in its cache file. Read it to continue later. */
+function agyConversation(cwd) {
+  try {
+    const f = path.join(require('os').homedir(), '.gemini', 'antigravity-cli', 'cache', 'last_conversations.json');
+    const j = JSON.parse(fs.readFileSync(f, 'utf8'));
+    const norm = x => path.resolve(String(x)).replace(/[\\/]+$/, '').toLowerCase();
+    const want = norm(cwd);
+    for (const [k, v] of Object.entries(j)) {
+      if (norm(k) !== want) continue;
+      const id = typeof v === 'string' ? v : v && (v.conversation_id || v.conversationId || v.id);
+      if (id) return String(id);
+    }
+  } catch (_) {}
+  return '';
+}
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g;
 const INSTRUCTION_STDIN = 'Continue the shared conversation provided on standard input. Reply only to the final USER message.';
 const MAX_ARG = 24000;
 
 function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, model, effort }) {
+  const resume = ctx.resume || '';
   return new Promise((resolve, reject) => {
     const file = plat.resolveCommand(p.command);
     if (!file) return reject(new ProviderError('missing', `${p.name} is not installed yet. Open "AI accounts" and click Connect.`));
     fs.mkdirSync(scratchDir, { recursive: true });
-    let pm = p.promptMode || 'stdin';
+    let pm = (resume && p.resumePromptMode) || p.promptMode || 'stdin';
     if (pm === 'arg' && (ctx.transcript.length > MAX_ARG || /\.(cmd|bat)$/i.test(file))) pm = 'file';
     let instruction = INSTRUCTION_STDIN, extra = [];
     if (pm === 'arg') instruction = ctx.transcript;
@@ -114,7 +186,9 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
     const fill = (arr, key, val) => (val ? (arr || []).map(a => String(a).split(`{${key}}`).join(val)) : []);
     const streamKind = p.stream === 'claude' || p.stream === 'codex' ? p.stream : null;
     const extraFlags = [...fill(p.modelArgs, 'model', model), ...fill(p.effortArgs, 'effort', effort),
-      ...(streamKind === 'claude' ? ['--output-format', 'stream-json', '--verbose'] : streamKind === 'codex' ? ['--json'] : [])];
+      ...(streamKind === 'claude' ? ['--output-format', 'stream-json', '--verbose'] : streamKind === 'codex' ? ['--json'] : []),
+      ...fill(p.resumeArgs, 'sid', resume)];
+    const agyBefore = p.sessionFrom === 'agy-cache' ? agyConversation(cwd) : null;
     const args = [];
     let placed = false;
     for (const a of p.args || []) {
@@ -137,7 +211,8 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
 
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     // Structured output (Claude Code stream-json / Codex --json): show each step live, keep the final answer.
-    const S = { buf: '', final: null, text: '', err: null, usage: null, model: null };
+    const S = { buf: '', final: null, text: '', err: null, usage: null, model: null, thoughts: [], sid: '' };
+    const think = t => { t = String(t || '').trim(); if (!t) return; S.thoughts.push(t); act('Think', t.split('\n').find(l => l.trim()).replace(/[*_#]/g, '').trim()); };
     const rel = f => { f = String(f || ''); return cwd && f.toLowerCase().startsWith(String(cwd).toLowerCase()) ? f.slice(cwd.length).replace(/^[\\/]/, '') : f; };
     const act = (tool, detail) => { onActivity && onActivity({ tool, detail: String(detail || '').replace(/\s+/g, ' ').slice(0, 200) }); };
     const claudeTool = (n, i) => {
@@ -155,11 +230,13 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
     };
     const handle = ev => {
       if (streamKind === 'claude') {
+        if (ev.session_id) S.sid = ev.session_id;
         if (ev.type === 'system' && ev.subtype === 'init') { S.model = ev.model || S.model; onActivity && onActivity({ tool: 'model', detail: S.model }); }
         else if (ev.type === 'assistant' && ev.message && Array.isArray(ev.message.content)) {
           for (const c of ev.message.content) {
             if (c.type === 'text' && c.text) { S.text += (S.text ? '\n\n' : '') + c.text; onDelta && onDelta((S.textShown ? '\n\n' : '') + c.text); S.textShown = true; }
             if (c.type === 'tool_use') claudeTool(c.name, c.input);
+            if (c.type === 'thinking' && c.thinking) think(c.thinking);
           }
         } else if (ev.type === 'result') {
           S.final = typeof ev.result === 'string' ? ev.result : S.text;
@@ -169,12 +246,13 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
         }
       } else {
         const it = ev.item || {};
+        if (ev.type === 'thread.started' && ev.thread_id) S.sid = ev.thread_id;
         if (ev.type === 'item.started' && it.type === 'command_execution') act('Run', it.command);
         else if (ev.type === 'item.completed' && it.type === 'file_change') for (const ch of it.changes || []) act(ch.kind === 'add' ? 'Write' : ch.kind === 'delete' ? 'Delete' : 'Edit', rel(ch.path));
         else if (ev.type === 'item.completed' && it.type === 'agent_message' && it.text) { S.text = it.text; onDelta && onDelta((S.textShown ? '\n\n' : '') + it.text); S.textShown = true; }
         else if (ev.type === 'item.started' && it.type === 'web_search') act('Web', it.query);
         else if (ev.type === 'item.started' && it.type === 'mcp_tool_call') act('MCP', `${it.server}.${it.tool}`);
-        else if (ev.type === 'item.completed' && it.type === 'reasoning' && it.text) act('Think', it.text.split('\n')[0].replace(/[*_]/g, ''));
+        else if (ev.type === 'item.completed' && it.type === 'reasoning' && it.text) think(it.text);
         else if (ev.type === 'turn.completed' && ev.usage) S.usage = { in: (ev.usage.input_tokens || 0), out: ev.usage.output_tokens || 0 };
         else if (ev.type === 'turn.failed') S.err = (ev.error && ev.error.message) || 'Turn failed';
         else if (ev.type === 'error') S.err = ev.message || 'Error';
@@ -206,13 +284,17 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
         const finalText = String(S.final !== null && S.final !== '' ? S.final : S.text).trim();
         if (!finalText) return reject(new ProviderError('error', cleanError(err) || 'The AI finished without an answer.'));
         if (finalText.length < 400 && LIMIT_RE.test(finalText)) return reject(withReset(new ProviderError('limit', finalText), finalText));
-        return resolve({ text: finalText, usage: S.usage, model: S.model });
+        return resolve({ text: finalText, usage: S.usage, model: S.model, thoughts: S.thoughts.join('\n\n'), sid: S.sid });
       }
       const text = out.trim();
       if (code === 0 && text) {
         if (text.length < 400 && LIMIT_RE.test(text)) return reject(withReset(new ProviderError('limit', text), text));
         if (text.length < 300 && AUTH_RE.test(text)) return reject(new ProviderError('auth', text));
-        return resolve(text);
+        let sid = '';
+        const m = `${text}\n${err}`.match(/--(?:conversation|resume)[= ]([A-Za-z0-9_-]{8,})/);
+        if (m) sid = m[1];
+        else if (p.sessionFrom === 'agy-cache') { const now = agyConversation(cwd); if (now && (resume || now !== agyBefore)) sid = now; }
+        return resolve({ text, sid: sid || resume || '' });
       }
       const all = `${text}\n${err}`;
       const kind = classify(all);
@@ -319,4 +401,4 @@ function runProvider(p, ctx, opts) {
   }
 }
 
-module.exports = { runProvider, buildContext, ProviderError };
+module.exports = { runProvider, buildContext, buildDelta, systemText, contextMessages, ProviderError };

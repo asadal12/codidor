@@ -3,7 +3,8 @@
 const path = require('path');
 const fs = require('fs');
 const store = require('./store');
-const { runProvider, buildContext, ProviderError } = require('./providers');
+const crypto = require('crypto');
+const { runProvider, buildContext, buildDelta, systemText, ProviderError } = require('./providers');
 const models = require('./models');
 const agents = require('./agents');
 const usage = require('./usage');
@@ -16,7 +17,7 @@ async function runOne(p, ctx, opts, emit) {
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       const r = await runProvider(p, ctx, Object.assign({}, opts, { model, effort }));
-      if (r && typeof r === 'object') return { text: r.text, model: r.model || model, effort, usage: r.usage };
+      if (r && typeof r === 'object') return { text: r.text, model: r.model || model, effort, usage: r.usage, thoughts: r.thoughts, sid: r.sid };
       return { text: r, model, effort };
     } catch (e) {
       if (e.kind === 'badflag' && effort) { emit && emit({ type: 'info', text: `${p.name} doesn't accept effort "${effort}", using its default effort.` }); effort = ''; continue; }
@@ -49,9 +50,29 @@ function pickNext(cfg, tried) {
   return null;
 }
 
-async function runWithFailover(session, startId, { emit, signal, extraUser, ctxOpts, overrides }) {
+const hash = x => crypto.createHash('sha1').update(String(x)).digest('hex').slice(0, 16);
+const FRESH_ON = new Set(['error', 'badflag', 'model']);
+
+/** Can this AI continue its own saved session? Only if everything it was told at the start is unchanged. */
+function resumable(cfg, p, s, sys, folder) {
+  return cfg.reuseSessions !== false && p.type === 'cli' && Array.isArray(p.resumeArgs) && p.resumeArgs.length &&
+    s && s.sid && s.sys === hash(sys) && (s.folder || null) === (folder || null);
+}
+
+/** Messages a saved session hasn't seen yet. null = the session doesn't fit this chat any more. */
+function newSince(session, lastId) {
+  const i = session.messages.findIndex(m => m.id === lastId);
+  if (i < 0) return null;
+  return session.messages.slice(i + 1).filter(m => (m.role === 'user' || m.role === 'assistant') && !m.error && m.content);
+}
+
+/**
+ * Ask one AI, and switch to the next one when it can't answer.
+ * seen: per-chat map of each AI's saved session. When an AI answers again, it only gets what is new.
+ */
+async function runWithFailover(session, startId, { emit, signal, extraUser, ctxOpts, overrides, seen }) {
   const cfg = store.loadConfig();
-  const tried = new Set(); const notices = []; const attempts = [];
+  const tried = new Set(); const notices = []; const attempts = []; const freshRetry = new Set();
   let p = providerById(cfg, startId) || pickNext(cfg, tried);
   if (p && cfg.autoSwitch && isCooling(p.id)) {
     tried.add(p.id);
@@ -59,14 +80,25 @@ async function runWithFailover(session, startId, { emit, signal, extraUser, ctxO
     if (next) { const n = { text: `${p.name} is still out of usage, so ${next.name} answered instead.`, kind: 'limit' }; notices.push(n); emit({ type: 'switch', ...n, to: next.id }); p = next; }
   }
   const folder = ctxOpts.folder && fs.existsSync(ctxOpts.folder) ? ctxOpts.folder : null;
+  const keyOf = id => (ctxOpts.seenKey ? ctxOpts.seenKey(id) : id);
   while (p) {
     tried.add(p.id);
     if (overrides && overrides[p.id]) p = Object.assign({}, p, overrides[p.id]);
     emit({ type: 'start', providerId: p.id, name: p.name, color: p.color });
-    let got = false;
+    let got = false, ctx = null;
+    const key = keyOf(p.id);
+    const sys = systemText(p, { folder, extraSystem: ctxOpts.extraSystem });
     try {
-      const ctx = buildContext(session, p, Object.assign({}, ctxOpts, { folder, extraUser }));
+      const saved = seen && seen[key];
+      const fresh = Object.assign({}, ctxOpts, { folder, extraUser: ctxOpts.extraUserFresh !== undefined ? ctxOpts.extraUserFresh : extraUser });
+      if (seen && !freshRetry.has(p.id) && resumable(cfg, p, saved, sys, folder)) {
+        const news = ctxOpts.newMessages ? ctxOpts.newMessages(saved) : newSince(session, saved.lastId);
+        if (news) ctx = Object.assign(buildDelta(news, p, Object.assign({}, ctxOpts, { folder, extraUser })), { resume: saved.sid });
+      }
+      if (!ctx) ctx = buildContext(session, p, fresh);
+      const full = ctx.resume ? buildContext(session, p, fresh).chars : ctx.chars;
       emit({ type: 'model', model: await models.resolveModel(p), effort: p.effort || '' });
+      emit({ type: 'context', sent: ctx.chars, full, resumed: !!ctx.resume });
       const activity = [];
       const r = await runOne(p, ctx, {
         onActivity: a => { if (a.tool === 'model') { emit({ type: 'model', model: a.detail, effort: p.effort || '' }); return; } if (activity.length < 300) activity.push(a); emit({ type: 'activity', ...a }); },
@@ -76,11 +108,22 @@ async function runWithFailover(session, startId, { emit, signal, extraUser, ctxO
         onDelta: d => { got = true; emit({ type: 'delta', text: d }); }
       }, emit);
       delete cooldowns[p.id];
+      if (seen) {
+        if (r.sid && ctxOpts.lastIdAfter) seen[key] = { sid: r.sid, sys: hash(sys), folder, lastId: ctxOpts.lastIdAfter, at: Date.now() };
+        else delete seen[key];
+      }
       usage.record({ providerId: p.id, model: r.model, inChars: ctx.transcript.length, outChars: r.text.length, ok: true, tokens: r.usage });
-      return { provider: p, text: r.text, model: r.model, effort: r.effort, notices, activity };
+      return { provider: p, text: r.text, thoughts: r.thoughts || '', model: r.model, effort: r.effort, notices, activity, ctxInfo: { sent: ctx.chars, full, resumed: !!ctx.resume } };
     } catch (e) {
       if ((signal && signal.aborted) || e.kind === 'cancelled') throw new ProviderError('cancelled', 'Stopped.');
       const kind = e.kind || 'error';
+      if (seen) delete seen[key];
+      if (ctx && ctx.resume && FRESH_ON.has(kind) && !freshRetry.has(p.id)) {
+        // Its saved session couldn't be continued (expired or deleted): send the whole chat instead.
+        freshRetry.add(p.id); if (got) emit({ type: 'reset' });
+        emit({ type: 'info', text: `${p.name} couldn't continue its session, so it gets the whole chat this time.` });
+        p = providerById(cfg, p.id); continue;
+      }
       attempts.push(`${p.name}: ${shortMsg(e.message)}`);
       if (kind === 'limit') cooldowns[p.id] = e.resetAt && e.resetAt > Date.now() ? e.resetAt : Date.now() + (Number(cfg.cooldownMinutes) || 60) * 60000;
       usage.record({ providerId: p.id, model: p.model, inChars: 0, outChars: 0, ok: false, kind, resetAt: e.resetAt });
@@ -112,29 +155,34 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
     if (session.title === 'New chat') session.title = content.replace(/\s+/g, ' ').slice(0, 60);
   }
   session.providerId = providerId;
+  session.seen = session.seen || {};
   store.saveSession(session);
   emit({ type: 'session', session });
+  const userMsg = session.messages[session.messages.length - 1];
 
   const ac = new AbortController(); running.set(sessionId, ac);
-  const finalize = (extra, patch) => { const f = store.getSession(sessionId) || session; f.messages.push(...extra); Object.assign(f, patch || {}); return store.saveSession(f); };
+  const finalize = (extra, patch) => { const f = store.getSession(sessionId) || session; f.messages.push(...extra); Object.assign(f, patch || {}, { seen: session.seen }); return store.saveSession(f); };
   try {
     const agent = agentId ? agents.get(agentId, session.folder) : null;
     const overrides = {};
     if (model !== undefined || effort !== undefined) overrides[providerId] = { model: model || '', effort: effort || '' };
     const projText = projects.contextFor(session.folder);
-    let extraSystem = [projText, agent ? roleText(agent) : ''].filter(Boolean).join('\n\n');
-    const subMsgs = [];
+    const extraSystem = [projText, agent ? roleText(agent) : ''].filter(Boolean).join('\n\n');
+    const subMsgs = []; let turnExtra = '';
     if (team && team.length) {
-      const reports = await runTeam(session, team, { emit, signal: ac.signal, folder: session.folder, activeFile, selection, fallbackProvider: providerId, projText });
-      for (const rep of reports) subMsgs.push({ id: store.newId(), role: 'subagent', content: rep.text, error: rep.error || undefined, agentName: rep.name, providerId: rep.providerId, providerName: rep.providerName, model: rep.model, at: Date.now() });
-      const ok = reports.filter(r => !r.error);
-      extraSystem += `\n\n## Reports from your subagents\nYou are the lead. These subagents worked on the user's latest request in parallel. Use their reports to give the final answer${mode !== 'ask' ? ' and make the needed changes' : ''}. Resolve disagreements, keep what is correct, and say briefly which subagent contributed what if it helps the user.\n\n` +
-        (ok.length ? ok.map(r => `### ${r.name} (${r.providerName})\n${r.text}`).join('\n\n') : '(All subagents failed. Answer on your own.)');
+      const board = await runTeam(session, team, { emit, signal: ac.signal, folder: session.folder, activeFile, selection, fallbackProvider: providerId, projText, userMsgId: userMsg.id });
+      for (const n of board) subMsgs.push({ id: store.newId(), role: 'subagent', content: n.text, error: n.error || undefined, agentName: n.name, round: n.round, providerId: n.providerId, providerName: n.providerName, model: n.model, at: Date.now() });
+      const ok = board.filter(n => !n.error);
+      const rounds = Math.max(1, ...board.map(n => n.round));
+      turnExtra = `## Team results\nYou are the lead. Subagents worked on the latest USER request${rounds > 1 ? ` and discussed it with each other over ${rounds} rounds` : ' in parallel'}. Use their notes to give the final answer${mode !== 'ask' ? ' and make the needed changes' : ''}. Resolve disagreements, keep what is correct, and say briefly which subagent contributed what if it helps the user.\n\n` +
+        (ok.length ? ok.map(n => `### ${n.name} (${n.providerName})${rounds > 1 ? `, round ${n.round}` : ''}\n${n.text}`).join('\n\n') : '(All subagents failed. Answer on your own.)');
       emit({ type: 'leadStart' });
     }
-    const r = await runWithFailover(session, providerId, { emit, signal: ac.signal, overrides, ctxOpts: { folder: session.folder, activeFile, selection, mode, extraSystem: extraSystem.trim() } });
+    const replyId = store.newId();
+    const r = await runWithFailover(session, providerId, { emit, signal: ac.signal, overrides, seen: session.seen,
+      ctxOpts: { folder: session.folder, activeFile, selection, mode, extraSystem: extraSystem.trim(), turnExtra, lastIdAfter: replyId } });
     const notices = r.notices.map(n => ({ id: store.newId(), role: 'notice', content: n.text, kind: n.kind, pid: n.pid, at: Date.now() }));
-    const msg = { id: store.newId(), role: 'assistant', content: r.text, providerId: r.provider.id, providerName: r.provider.name, model: r.model || undefined, effort: r.effort || undefined, activity: r.activity && r.activity.length ? r.activity : undefined, mode, agentName: agent ? agent.name : undefined, agentColor: agent ? agent.color : undefined, at: Date.now() };
+    const msg = { id: replyId, role: 'assistant', content: r.text, thoughts: r.thoughts || undefined, providerId: r.provider.id, providerName: r.provider.name, model: r.model || undefined, effort: r.effort || undefined, activity: r.activity && r.activity.length ? r.activity : undefined, ctx: r.ctxInfo, mode, agentName: agent ? agent.name : undefined, agentColor: agent ? agent.color : undefined, at: Date.now() };
     const saved = finalize([...subMsgs, ...notices, msg], { providerId: r.provider.id });
     emit({ type: 'done', session: saved, cooldowns: activeCooldowns() });
     return saved;
@@ -152,31 +200,72 @@ function roleText(a) {
   return `## Your role: ${a.name}\n${a.instructions || a.description || ''}`.trim();
 }
 
-/** Subagents: each runs on its own AI (in parallel, read-only) and writes a report for the lead. */
-async function runTeam(session, team, { emit, signal, folder, activeFile, selection, fallbackProvider, projText }) {
+const DONE_RE = /^\W*done\W*$/i;
+
+/**
+ * Subagents: each runs on its own AI, read-only. Round 1: everyone writes a report in parallel.
+ * Later rounds: everyone gets the other agents' NEW notes and can answer, correct or ask (@Name),
+ * or reply DONE. Stops when all are done. Agents continue their own session, so nobody reads a note twice.
+ */
+async function runTeam(session, team, { emit, signal, folder, activeFile, selection, fallbackProvider, projText, userMsgId }) {
   const cfg = store.loadConfig();
   const list = team.map(id => agents.get(id, folder)).filter(Boolean).slice(0, 6);
-  emit({ type: 'team', members: list.map(a => ({ key: a.id, name: a.name, color: a.color })) });
-  return Promise.all(list.map(async a => {
+  const maxRounds = list.length > 1 ? Math.max(1, Math.min(5, Number(cfg.teamRounds) || 1)) : 1;
+  emit({ type: 'team', members: list.map(a => ({ key: a.id, name: a.name, color: a.color })), rounds: maxRounds });
+  const board = []; const done = new Set();
+  const names = list.map(a => `@${a.name.replace(/\s+/g, '')} (${a.name}: ${(a.description || '').slice(0, 80)})`).join(', ');
+  const noteText = n => `### ${n.name} (${n.providerName}), round ${n.round}\n${n.text}`;
+
+  const runAgent = async (a, round) => {
     const pid = (a.ai && cfg.providers.some(p => p.id === a.ai && p.enabled)) ? a.ai : fallbackProvider;
     const ov = { [pid]: {} };
     if (a.model) ov[pid].model = a.model;
     if (a.effort) ov[pid].effort = a.effort;
     const sub = ev => {
-      if (ev.type === 'start') emit({ type: 'sub', key: a.id, state: 'working', provider: ev.name, color: ev.color });
+      if (ev.type === 'start') emit({ type: 'sub', key: a.id, state: 'working', round, provider: ev.name, color: ev.color });
       if (ev.type === 'switch') emit({ type: 'sub', key: a.id, state: 'switch', text: ev.text });
     };
-    const extraSystem = `${projText ? projText + '\n\n' : ''}${roleText(a)}\n\nYou are working as a SUBAGENT for a lead assistant, in parallel with other subagents. Handle the user's latest request from the point of view of your role and write a concise, concrete report for the lead: findings, proposed changes (with file names and code where useful), risks. Do NOT modify any files or run commands; the lead will make the changes.`;
+    const handle = '@' + a.name.replace(/\s+/g, '');
+    const extraSystem = `${projText ? projText + '\n\n' : ''}${roleText(a)}\n\nYou are working as a SUBAGENT for a lead assistant. The team: ${names}. Handle the user's latest request from the point of view of your role and write a concise, concrete report for the lead: findings, proposed changes (with file names and code where useful), risks. In later rounds you see the other subagents' notes and can reply to them; address one with their @Name. Your own name is ${handle}. Do NOT modify any files or run commands; the lead will make the changes.`;
+    let extraUser;
+    let ctxOpts = { folder, activeFile, selection, mode: 'ask', extraSystem, scratchKey: a.slug, lastIdAfter: userMsgId, seenKey: id => `agent:${a.slug}:${id}` };
+    if (round > 1) {
+      const others = board.filter(n => n.key !== a.id && !n.error);
+      const fresh = others.filter(n => n.round === round - 1);
+      const mentioned = fresh.some(n => n.text.toLowerCase().includes(handle.toLowerCase()));
+      const ask = `Round ${round} of the team discussion.${mentioned ? ` Someone addressed you (${handle}): answer them.` : ''} Read the notes and reply with a short note for the team if you see a mistake, have a question, can answer one, or can build on their work. Address a subagent with their @Name. Don't repeat your earlier report. If you have nothing important to add, reply with exactly: DONE`;
+      ctxOpts = Object.assign(ctxOpts, {
+        newMessages: () => [], // nothing new in the chat itself during a team run
+        extraUserFresh: `All notes from the team so far:\n\n${board.filter(n => !n.error).map(n => n.key === a.id ? noteText(n).replace('###', '### (you)') : noteText(n)).join('\n\n')}\n\n${ask}`
+      });
+      extraUser = `New notes from the other subagents:\n\n${fresh.map(noteText).join('\n\n')}\n\n${ask}`;
+    }
     try {
-      const r = await runWithFailover(session, pid, { emit: sub, signal, overrides: ov, ctxOpts: { folder, activeFile, selection, mode: 'ask', extraSystem, scratchKey: a.slug } });
-      emit({ type: 'sub', key: a.id, state: 'done', provider: r.provider.name, text: r.text });
-      return { name: a.name, text: r.text, providerId: r.provider.id, providerName: r.provider.name, model: r.model };
+      const r = await runWithFailover(session, pid, { emit: sub, signal, overrides: ov, seen: session.seen, extraUser, ctxOpts });
+      const isDone = round > 1 && DONE_RE.test(r.text.trim());
+      emit({ type: 'sub', key: a.id, state: isDone ? 'quiet' : 'done', round, provider: r.provider.name, text: r.text });
+      return isDone ? null : { key: a.id, name: a.name, round, text: r.text, providerId: r.provider.id, providerName: r.provider.name, model: r.model };
     } catch (e) {
       if (e.kind === 'cancelled') throw e;
       emit({ type: 'sub', key: a.id, state: 'error', text: e.message });
-      return { name: a.name, text: e.message, error: true, providerName: 'AI' };
+      done.add(a.id);
+      return round === 1 ? { key: a.id, name: a.name, round, text: e.message, error: true, providerName: 'AI' } : null;
     }
-  }));
+  };
+
+  for (let round = 1; round <= maxRounds; round++) {
+    if (round > 1 && !board.some(n => n.round === round - 1 && !n.error)) break;
+    const active = list.filter(a => !done.has(a.id));
+    if (!active.length) break;
+    // In later rounds only agents that have something new to read take part.
+    const takers = round === 1 ? active : active.filter(a => board.some(n => n.round === round - 1 && n.key !== a.id && !n.error));
+    if (!takers.length) break;
+    emit({ type: 'round', round, of: maxRounds });
+    const notes = await Promise.all(takers.map(a => runAgent(a, round)));
+    // An agent that said DONE can still be woken up by a new note in the next round. Failed agents stay out.
+    for (const n of notes) if (n) board.push(n);
+  }
+  return board;
 }
 
 function cancel(sessionId) { const ac = running.get(sessionId); if (ac) ac.abort(); }
@@ -193,6 +282,7 @@ async function compact(sessionId) {
     const r = await runWithFailover(session, session.providerId, { emit: () => {}, signal: ac.signal, extraUser: ask, ctxOpts: { folder: session.folder, mode: 'ask', extraSystem: projects.contextFor(session.folder) } });
     const f = store.getSession(sessionId);
     f.summary = { text: r.text, afterId: real[real.length - 1].id, by: r.provider.name, at: Date.now() };
+    f.seen = {}; // the AIs start from the summary next time
     f.messages.push({ id: store.newId(), role: 'notice', content: `Context compacted by ${r.provider.name}. Older messages are now sent as a summary.`, at: Date.now() });
     return { session: store.saveSession(f), cooldowns: activeCooldowns() };
   } finally { running.delete(sessionId); }
