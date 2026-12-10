@@ -8,7 +8,7 @@ Codidor fixes that for me. It's a small code editor for Windows where all three 
 
 ## Download
 
-Get `Codidor-Setup-0.6.0.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
+Get `Codidor-Setup-0.7.0.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
 
 The installer isn't code-signed yet, so Windows will probably show "Windows protected your PC". Click **More info** and then **Run anyway**.
 
@@ -32,6 +32,10 @@ That means:
 
 If an AI hits its limit, isn't signed in, or fails, the next AI in your list answers instead. A small marker in the chat shows where the switch happened, and the line on the left changes color with each AI.
 
+The AIs don't just see each other's answers. They also get each other's thought process and a list of what was done (files read and changed, commands run), so the next one doesn't redo work or guess why something was done.
+
+To save tokens, nothing is sent twice. When an AI answers again, it continues its own session and only gets what's new since its last reply, for example what ChatGPT did in between. It still knows the whole chat. Each answer shows how many tokens were sent and how many were saved. You can turn this off in Settings.
+
 ## What's in it
 
 **Editor.** It uses Monaco (the editor from VS Code), with a file explorer, tabs and real PowerShell terminals at the bottom. Ctrl+P opens files and Ctrl+Shift+P runs commands.
@@ -48,7 +52,7 @@ You can see every file it reads or edits and every command it runs while it work
 
 **Projects.** A project is a folder plus a few instructions and files that every AI gets with every message, like "we use pnpm, tests are in Vitest". It works like a CLAUDE.md that ChatGPT and Gemini also read.
 
-**Agents.** Save roles like Code Reviewer or Test Writer, each with its own instructions, AI and model. You can also pick a few of them as a team: they work at the same time on different AIs, and the lead puts their answers together. Agents are plain `.md` files in `.codidor/agents/`, so you can commit them with your code. You can import existing Claude Code agents or any Markdown file.
+**Agents.** Save roles like Code Reviewer or Test Writer, each with its own instructions, AI and model. You can also pick a few of them as a team: they work at the same time on different AIs, then read each other's notes and can answer, correct or ask each other something (with @Name) for a few rounds. When nobody has anything to add, the lead puts it all together. Agents are plain `.md` files in `.codidor/agents/`, so you can commit them with your code. You can import existing Claude Code agents or any Markdown file.
 
 ![Agents and a team of two](docs/screenshots/agents.png)
 
