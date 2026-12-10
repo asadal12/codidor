@@ -8,7 +8,7 @@ Codidor fixes that for me. It's a small code editor for Windows where all three 
 
 ## Download
 
-Get `Codidor-Setup-0.7.0.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
+Get `Codidor-Setup-0.7.1.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
 
 The installer isn't code-signed yet, so Windows will probably show "Windows protected your PC". Click **More info** and then **Run anyway**.
 

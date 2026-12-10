@@ -533,3 +533,14 @@ details.thoughts .thought-text { white-space: pre-wrap; font-size: 12px; line-he
 .who .ctx.saved { color: var(--ok); }
 .who .ctx:empty { display: none; }
 .mention { color: var(--accent-2); font-weight: 600; }
+
+/* Live status above the chat box */
+.live-bar { border: 1px solid var(--line); border-left: 3px solid var(--ai, var(--accent)); border-radius: var(--r); background: var(--bg-2, var(--bg)); padding: 8px 10px 8px 11px; font-size: 12.5px; display: flex; flex-direction: column; gap: 3px; }
+.live-bar .lb-top { display: flex; align-items: center; gap: 8px; }
+.live-bar .lb-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ai, var(--accent)); animation: lbpulse 1.4s ease-in-out infinite; flex: none; }
+.live-bar .lb-time { font-variant-numeric: tabular-nums; color: var(--muted); }
+.live-bar .lb-count { color: var(--muted); }
+.live-bar .lb-what { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-bar .lb-hint { color: var(--warn); font-size: 12px; }
+@keyframes lbpulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .live-bar .lb-dot { animation: none; } }

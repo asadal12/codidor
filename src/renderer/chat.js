@@ -13,6 +13,7 @@ const Chat = (() => {
   // ---------- live events ----------
   function handle(ev) {
     const box = $('#messages');
+    track(ev);
     if (ev.type === 'session') { session = ev.session; render(); }
     else if (ev.type === 'team') {
       teamBox = el('div', { class: 'teamrun' }, el('div', { class: 'tr-head' }, `👥 ${ev.members.length} subagent${ev.members.length > 1 ? 's' : ''} working in parallel…`));
@@ -60,6 +61,52 @@ const Chat = (() => {
       renderProviders(); render(); renderList(); updateStatusAI();
       if (ev.error) toast('No AI could answer. The reason is in the chat.');
     }
+  }
+
+  // ---------- live status: what the AI is doing right now ----------
+  let run = null, runTimer = 0;
+  const clock = ms => { const t = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s2 = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s2).padStart(2, '0'); };
+  const ago = ms => { const t = Math.floor(ms / 1000); return t < 60 ? `${t}s` : `${Math.floor(t / 60)} min`; };
+  const STEP_TEXT = { Read: 'Reading', Edit: 'Editing', MultiEdit: 'Editing', Write: 'Writing', NotebookEdit: 'Editing', Delete: 'Deleting', Run: 'Running', Search: 'Searching', Find: 'Looking for', Web: 'Searching the web for', Subagent: 'Running subagent', Plan: 'Planning', Skill: 'Using skill', MCP: 'Using tool', Think: 'Thinking:' };
+  function track(ev) {
+    const now = Date.now();
+    if (ev.type === 'session' && !run) run = { t0: now, lastAt: now, name: 'AI', color: 'var(--accent)', steps: 0, files: new Set(), step: null, team: null };
+    if (!run) return;
+    if (ev.type === 'start') { run.name = ev.name; run.color = ev.color; run.step = null; run.lastAt = now; if (!run.team || run.team.lead) run.aiAt = now; }
+    else if (ev.type === 'team') run.team = { n: ev.members.length, round: 1, of: ev.rounds || 1, done: new Set(), lead: false };
+    else if (ev.type === 'round' && run.team) { run.team.round = ev.round; run.team.of = ev.of; run.team.done = new Set(); }
+    else if (ev.type === 'sub' && run.team) { run.lastAt = now; if (/done|quiet|error/.test(ev.state)) run.team.done.add(ev.key); }
+    else if (ev.type === 'leadStart' && run.team) run.team.lead = true;
+    else if (ev.type === 'activity') { run.steps++; if (/Edit|Write|Delete/.test(ev.tool)) run.files.add(ev.detail); run.step = { tool: ev.tool, detail: ev.detail, at: now, running: true }; run.lastAt = now; run.wrote = false; }
+    else if (ev.type === 'stepEnd' && run.step) { run.step.running = false; run.step.ok = ev.ok; run.step.endAt = now; run.lastAt = now; }
+    else if (ev.type === 'delta') { run.lastAt = now; run.wrote = true; run.writingAt = now; }
+    else if (ev.type === 'done') { run = null; }
+    paintBar();
+    if (run && !runTimer) runTimer = setInterval(paintBar, 1000);
+    if (!run && runTimer) { clearInterval(runTimer); runTimer = 0; }
+  }
+  function paintBar() {
+    const bar = $('#liveBar');
+    if (!run) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
+    const now = Date.now(), quiet = now - run.lastAt;
+    let what;
+    if (run.team && !run.team.lead) what = run.team.round > 1
+      ? `Round ${run.team.round} of ${run.team.of}: the subagents are reading each other's notes (${run.team.done.size} of ${run.team.n} finished)`
+      : `${run.team.n} subagents are working in parallel (${run.team.done.size} of ${run.team.n} finished)`;
+    else if (run.wrote && now - run.writingAt < 4000) what = 'Writing…';
+    else if (run.step && run.step.running) what = `${STEP_TEXT[run.step.tool] || run.step.tool} ${run.step.detail || ''} · ${clock(now - run.step.at)}`;
+    else if (run.step) what = `${run.step.ok === false ? 'A step failed' : 'Finished'}: ${STEP_TEXT[run.step.tool] ? STEP_TEXT[run.step.tool].toLowerCase() : run.step.tool} ${run.step.detail || ''}${run.wrote ? '. It wrote an update and is still working.' : '. Deciding what to do next…'}`;
+    else what = run.wrote ? 'It wrote an update and is still working.' : 'Starting and reading the chat…';
+    const counts = [run.steps ? `${run.steps} step${run.steps > 1 ? 's' : ''}` : '', run.files.size ? `${run.files.size} file${run.files.size > 1 ? 's' : ''} changed` : ''].filter(Boolean).join(' · ');
+    const hint = quiet > 90000 ? `No new output for ${ago(quiet)}. It is still running: builds, installs and big tasks can take a while. Press Stop if you want to end it.` : '';
+    bar.classList.remove('hidden'); bar.style.setProperty('--ai', run.color);
+    bar.innerHTML = '';
+    bar.append(...[
+      el('div', { class: 'lb-top' }, el('i', { class: 'lb-dot' }), el('b', {}, `${run.name} is working`), el('span', { class: 'lb-time' }, clock(now - run.t0)),
+        counts ? el('span', { class: 'lb-count' }, counts) : null, el('div', { class: 'spacer' }),
+        el('button', { class: 'small', title: 'Scroll to the answer that is being written', onclick: () => { const n = live && live.node; if (n) n.scrollIntoView({ block: 'end', behavior: 'smooth' }); else $('#messages').scrollTop = 1e9; } }, 'Show')),
+      el('div', { class: 'lb-what', title: what }, what),
+      hint ? el('div', { class: 'lb-hint' }, hint) : null].filter(Boolean));
   }
 
   // ---------- rendering ----------
@@ -459,7 +506,7 @@ const Chat = (() => {
       if (live) { live.node.remove(); live = null; }
       toast(clean(e));
       if (!retry && content && !input.value) { input.value = content; autosize(); }
-    } finally { setBusy(false); $('#stAI').textContent = ''; updateStatusAI(); }
+    } finally { setBusy(false); $('#stAI').textContent = ''; updateStatusAI(); if (run) { run = null; paintBar(); clearInterval(runTimer); runTimer = 0; } }
   }
   function setBusy(b) { busy = b; $('#send').classList.toggle('hidden', b); $('#stop').classList.toggle('hidden', !b); $('#btnCompact').disabled = b; document.body.classList.toggle('ai-busy', b); }
   async function compact() {

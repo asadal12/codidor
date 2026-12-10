@@ -101,7 +101,11 @@ async function runWithFailover(session, startId, { emit, signal, extraUser, ctxO
       emit({ type: 'context', sent: ctx.chars, full, resumed: !!ctx.resume });
       const activity = [];
       const r = await runOne(p, ctx, {
-        onActivity: a => { if (a.tool === 'model') { emit({ type: 'model', model: a.detail, effort: p.effort || '' }); return; } if (activity.length < 300) activity.push(a); emit({ type: 'activity', ...a }); },
+        onActivity: a => {
+          if (a.tool === 'model') { emit({ type: 'model', model: a.detail, effort: p.effort || '' }); return; }
+          if (a.tool === '_end') { emit({ type: 'stepEnd', ok: a.ok, code: a.code }); return; }
+          if (activity.length < 300) activity.push(a); emit({ type: 'activity', ...a });
+        },
         signal, mode: ctxOpts.mode || 'ask',
         cwd: folder || store.scratch(session.id + (ctxOpts.scratchKey ? '-' + ctxOpts.scratchKey : '')),
         scratchDir: store.scratch(session.id + (ctxOpts.scratchKey ? '-' + ctxOpts.scratchKey : '')),

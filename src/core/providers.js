@@ -202,12 +202,14 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
     try { child = plat.spawnTool(file, args, { cwd, env: plat.childEnv(Object.assign({ NO_COLOR: '1', FORCE_COLOR: '0', TERM: 'dumb' }, p.env || {})) }); }
     catch (e) { return reject(new ProviderError('missing', e.message)); }
 
-    let out = '', err = '', done = false;
+    let out = '', err = '', done = false, timer = null;
     const finish = fn => { if (done) return; done = true; clearTimeout(timer); signal && signal.removeEventListener('abort', onAbort); fn(); };
     const onAbort = () => { plat.killTree(child); finish(() => reject(new ProviderError('cancelled', 'Stopped.'))); };
     if (signal) { if (signal.aborted) return onAbort(); signal.addEventListener('abort', onAbort); }
+    // Stop only when the AI shows no sign of life for this long. Long builds and big tasks are fine.
     const secs = Number(p.timeoutSec) || 1800;
-    const timer = setTimeout(() => { plat.killTree(child); finish(() => reject(new ProviderError('error', `Timed out after ${secs}s.`))); }, secs * 1000);
+    const arm = () => { clearTimeout(timer); timer = setTimeout(() => { plat.killTree(child); finish(() => reject(new ProviderError('error', `${p.name} showed no progress for ${Math.round(secs / 60)} minutes, so Codidor stopped it.`))); }, secs * 1000); };
+    arm();
 
     child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
     // Structured output (Claude Code stream-json / Codex --json): show each step live, keep the final answer.
@@ -232,6 +234,10 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
       if (streamKind === 'claude') {
         if (ev.session_id) S.sid = ev.session_id;
         if (ev.type === 'system' && ev.subtype === 'init') { S.model = ev.model || S.model; onActivity && onActivity({ tool: 'model', detail: S.model }); }
+        else if (ev.type === 'user' && ev.message && Array.isArray(ev.message.content) && ev.message.content.some(c => c.type === 'tool_result')) {
+          const bad = ev.message.content.some(c => c.type === 'tool_result' && c.is_error);
+          onActivity && onActivity({ tool: '_end', ok: !bad });
+        }
         else if (ev.type === 'assistant' && ev.message && Array.isArray(ev.message.content)) {
           for (const c of ev.message.content) {
             if (c.type === 'text' && c.text) { S.text += (S.text ? '\n\n' : '') + c.text; onDelta && onDelta((S.textShown ? '\n\n' : '') + c.text); S.textShown = true; }
@@ -248,6 +254,7 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
         const it = ev.item || {};
         if (ev.type === 'thread.started' && ev.thread_id) S.sid = ev.thread_id;
         if (ev.type === 'item.started' && it.type === 'command_execution') act('Run', it.command);
+        else if (ev.type === 'item.completed' && it.type === 'command_execution') onActivity && onActivity({ tool: '_end', ok: it.exit_code === undefined || it.exit_code === 0, code: it.exit_code });
         else if (ev.type === 'item.completed' && it.type === 'file_change') for (const ch of it.changes || []) act(ch.kind === 'add' ? 'Write' : ch.kind === 'delete' ? 'Delete' : 'Edit', rel(ch.path));
         else if (ev.type === 'item.completed' && it.type === 'agent_message' && it.text) { S.text = it.text; onDelta && onDelta((S.textShown ? '\n\n' : '') + it.text); S.textShown = true; }
         else if (ev.type === 'item.started' && it.type === 'web_search') act('Web', it.query);
@@ -259,6 +266,7 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
       }
     };
     child.stdout.on('data', d => {
+      arm();
       d = d.replace(ANSI_RE, '');
       if (!streamKind) { out += d; onDelta && onDelta(d); return; }
       S.buf += d; let i;
@@ -269,7 +277,7 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
         if (ev) handle(ev); else { out += line + '\n'; }
       }
     });
-    child.stderr.on('data', d => { err += d.replace(ANSI_RE, ''); if (err.length > 20000) err = err.slice(-20000); });
+    child.stderr.on('data', d => { arm(); err += d.replace(ANSI_RE, ''); if (err.length > 20000) err = err.slice(-20000); });
     child.on('error', e => finish(() => reject(new ProviderError(e.code === 'ENOENT' ? 'missing' : 'error', `${p.name}: ${e.message}`))));
     child.on('close', code => finish(() => {
       if (streamKind && S.buf.trim()) { try { handle(JSON.parse(S.buf.trim())); } catch (_) { out += S.buf; } }

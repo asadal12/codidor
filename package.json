@@ -1,6 +1,6 @@
 {
   "name": "codidor",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "A desktop IDE that puts Claude, ChatGPT and Gemini in one conversation and switches between them when one runs out.",
   "main": "src/main.js",
   "scripts": {
