@@ -1,0 +1,40 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+
+const inv = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
+const on = (ch) => (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on(ch, h); return () => ipcRenderer.removeListener(ch, h); };
+
+contextBridge.exposeInMainWorld('codi', {
+  fs: {
+    list: inv('fs:list'), read: inv('fs:read'), readText: inv('fs:readText'), walk: inv('fs:walk'), write: inv('fs:write'), create: inv('fs:create'),
+    rename: inv('fs:rename'), trash: inv('fs:trash'), reveal: inv('fs:reveal'), stat: inv('fs:stat'), watch: inv('fs:watch'),
+    onChanged: on('fs:changed')
+  },
+  openFolderDialog: inv('dialog:openFolder'),
+  pty: {
+    create: inv('pty:create'),
+    write: (id, d) => ipcRenderer.send('pty:write', id, d),
+    resize: (id, c, r) => ipcRenderer.send('pty:resize', id, c, r),
+    kill: (id) => ipcRenderer.send('pty:kill', id),
+    onData: on('pty:data'), onExit: on('pty:exit')
+  },
+  ai: {
+    state: inv('ai:state'), saveConfig: inv('ai:saveConfig'), resetConfig: inv('ai:resetConfig'), clearCooldowns: inv('ai:clearCooldowns'),
+    send: inv('ai:send'), models: inv('ai:models'), cancel: inv('ai:cancel'), compact: inv('ai:compact'), test: inv('ai:test'), onEvent: on('ai:event')
+  },
+  chats: { list: inv('chats:list'), get: inv('chats:get'), create: inv('chats:create'), patch: inv('chats:patch'), remove: inv('chats:delete') },
+  state: { get: inv('state:get'), set: inv('state:set') },
+  acc: { info: inv('acc:info'), status: inv('acc:status'), statusOne: inv('acc:statusOne'), steps: inv('acc:steps'),
+    connect: inv('acc:connect'), update: inv('acc:update'), cancel: inv('acc:cancel'), input: (id, t) => ipcRenderer.send('acc:input', id, t), onEvent: on('acc:event') },
+  agents: { list: inv('agents:list'), save: inv('agents:save'), remove: inv('agents:remove'), templates: inv('agents:templates'),
+    importFiles: inv('agents:import'), detectClaude: inv('agents:detectClaude'), importClaude: inv('agents:importClaude'), design: inv('agents:design'), onChanged: on('agents:changed') },
+  usage: { get: inv('usage:get') },
+  projects: { list: inv('projects:list'), save: inv('projects:save'), remove: inv('projects:remove'), touch: inv('projects:touch'), createFolder: inv('projects:createFolder'), context: inv('projects:context') },
+  openFilesDialog: inv('dialog:openFiles'),
+  openExternal: inv('app:openExternal'),
+  homeDir: inv('app:homeDir'),
+  win: { overlay: inv('win:overlay'), action: inv('win:action') },
+  onMenu: on('menu'),
+  onOpenFolder: on('app:openFolder'),
+  platform: process.platform
+});

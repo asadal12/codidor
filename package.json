@@ -1,0 +1,105 @@
+{
+  "name": "codidor",
+  "version": "0.6.0",
+  "description": "A desktop IDE that puts Claude, ChatGPT and Gemini in one conversation and switches between them when one runs out.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win --x64",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux",
+    "pack:win-from-linux": "electron-builder --win dir --x64 && cd build && makensis -DVERSION=$npm_package_version -DSRCDIR=../dist/win-unpacked -DOUTFILE=../dist/Codidor-Setup-$npm_package_version.exe installer.nsi"
+  },
+  "keywords": [],
+  "author": "Ali Arshad Sadal",
+  "license": "MIT",
+  "productName": "Codidor",
+  "dependencies": {
+    "@fontsource-variable/instrument-sans": "^5.3.1",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "monaco-editor": "^0.58.0",
+    "node-pty": "^1.1.0"
+  },
+  "devDependencies": {
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0",
+    "playwright-core": "^1.65.2",
+    "resedit": "^3.1.1"
+  },
+  "build": {
+    "appId": "app.codidor.ide",
+    "productName": "Codidor",
+    "copyright": "Copyright 2026 Ali Arshad Sadal",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**",
+      "build/icon.png",
+      "package.json",
+      "node_modules/**",
+      "!node_modules/monaco-editor/esm/**",
+      "!node_modules/monaco-editor/dev/**",
+      "!node_modules/monaco-editor/**/*.map",
+      "!node_modules/node-pty/build/**",
+      "!node_modules/node-pty/deps/**",
+      "!node_modules/node-pty/src/**",
+      "!node_modules/node-pty/prebuilds/darwin-*/**",
+      "!**/*.pdb"
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**"
+    ],
+    "npmRebuild": false,
+    "nodeGypRebuild": false,
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Codidor",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "artifactName": "Codidor-Setup-${version}.exe",
+      "runAfterFinish": true
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.developer-tools"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Development"
+    },
+    "afterPack": "build/afterPack.js",
+    "electronLanguages": [
+      "en-US",
+      "de"
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/asadal12/codidor.git"
+  },
+  "homepage": "https://github.com/asadal12/codidor"
+}

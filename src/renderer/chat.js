@@ -1,0 +1,491 @@
+'use strict';
+/* AI chat panel: one shared conversation, any AI, any model, agents and subagent teams. */
+const Chat = (() => {
+  let session = null, busy = false, live = null, liveText = '', raf = 0, teamBox = null;
+  const team = new Set();
+  let applyingAgent = false;
+  App.models = {}; App.agents = [];
+  const colorOf = id => (App.prov(id) || {}).color || '#888';
+  const clean = e => String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
+
+  C.ai.onEvent(({ sessionId, ev }) => { if (session && sessionId === session.id) handle(ev); });
+
+  // ---------- live events ----------
+  function handle(ev) {
+    const box = $('#messages');
+    if (ev.type === 'session') { session = ev.session; render(); }
+    else if (ev.type === 'team') {
+      teamBox = el('div', { class: 'teamrun' }, el('div', { class: 'tr-head' }, `👥 ${ev.members.length} subagent${ev.members.length > 1 ? 's' : ''} working in parallel…`));
+      for (const m of ev.members) teamBox.append(el('div', { class: 'tr-item', 'data-key': m.key }, el('i', { style: `background:${m.color || '#888'}` }), el('b', {}, m.name), el('span', { class: 'st' }, 'waiting…')));
+      box.append(teamBox); box.scrollTop = box.scrollHeight;
+    }
+    else if (ev.type === 'sub' && teamBox) {
+      const it = teamBox.querySelector(`[data-key="${CSS.escape(ev.key)}"] .st`); if (!it) return;
+      if (ev.state === 'working') it.textContent = `${ev.provider} is working…`;
+      if (ev.state === 'switch') it.textContent = ev.text;
+      if (ev.state === 'done') { it.textContent = `✓ done (${ev.provider})`; it.className = 'st ok'; }
+      if (ev.state === 'error') { it.textContent = '✗ ' + ev.text.slice(0, 120); it.className = 'st bad'; }
+    }
+    else if (ev.type === 'leadStart' && teamBox) { teamBox.querySelector('.tr-head').textContent = '👥 Subagents finished. The lead is combining their work…'; }
+    else if (ev.type === 'start') {
+      if (live) live.node.remove();
+      liveText = '';
+      const body = el('div', { class: 'body' }, el('span', { class: 'typing' }, el('b'), el('b'), el('b')));
+      const who = el('div', { class: 'who' }, el('span', { style: `color:${ev.color}` }, ev.name), el('span', { class: 'mdl' }), el('span', { class: 'time' }, 'working…'));
+      const acts = el('div', { class: 'activity live' });
+      live = { node: el('div', { class: 'msg assistant', style: `--rail:${ev.color}` }, who, acts, body), body, who, acts, n: 0 };
+      box.append(live.node); box.scrollTop = box.scrollHeight;
+      $('#stAI').textContent = `✦ ${ev.name} is working…`;
+    }
+    else if (ev.type === 'model' && live) { live.who.querySelector('.mdl').textContent = [modelName($('#provider').value, ev.model), ev.effort && `effort ${ev.effort}`].filter(Boolean).join(' · '); }
+    else if (ev.type === 'activity' && live) {
+      live.n++; live.acts.append(actLine(ev));
+      while (live.acts.children.length > 8) live.acts.firstChild.remove();
+      live.who.querySelector('.time').textContent = `working… ${live.n} step${live.n > 1 ? 's' : ''}`;
+      const near = box.scrollHeight - box.scrollTop - box.clientHeight < 200; if (near) box.scrollTop = box.scrollHeight;
+    }
+    else if (ev.type === 'info') { box.append(el('div', { class: 'notice' }, el('span', {}, ev.text))); }
+    else if (ev.type === 'delta' && live) {
+      liveText += ev.text; live.who.querySelector('.time').textContent = 'writing…';
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!live) return; live.body.innerHTML = md(liveText); const near = box.scrollHeight - box.scrollTop - box.clientHeight < 200; if (near) box.scrollTop = box.scrollHeight; });
+    }
+    else if (ev.type === 'reset') liveText = '';
+    else if (ev.type === 'switch') { box.insertBefore(msgNode({ role: 'notice', content: ev.text, kind: ev.kind, pid: ev.pid }), live ? live.node : null); if (live) { live.node.remove(); live = null; } }
+    else if (ev.type === 'done') {
+      live = null; teamBox = null; session = ev.session; App.cooldowns = ev.cooldowns || {};
+      renderProviders(); render(); renderList(); updateStatusAI();
+      if (ev.error) toast('No AI could answer. The reason is in the chat.');
+    }
+  }
+
+  // ---------- rendering ----------
+  const ICON = { Read: '📖', Edit: '✏️', MultiEdit: '✏️', Write: '📝', NotebookEdit: '✏️', Delete: '🗑', Run: '▶', Search: '🔎', Find: '🔎', Web: '🌐', Subagent: '🤖', Plan: '☑', Skill: '🧩', MCP: '🔌', Think: '💭' };
+  const actLine = a => el('div', { class: 'act-line' + (a.tool === 'Subagent' ? ' sub' : '') }, el('span', { class: 'ai' }, ICON[a.tool] || '•'), el('b', {}, a.tool === 'Run' ? 'Ran' : a.tool), ' ', el('span', { class: 'ad' }, a.detail || ''));
+  function activityBlock(list, open) {
+    if (!list || !list.length) return null;
+    const files = new Set(list.filter(a => /Edit|Write|Delete/.test(a.tool)).map(a => a.detail));
+    const cmds = list.filter(a => a.tool === 'Run').length, subs = list.filter(a => a.tool === 'Subagent').length;
+    const summary = [`${list.length} step${list.length > 1 ? 's' : ''}`, files.size ? `${files.size} file${files.size > 1 ? 's' : ''} changed` : '', cmds ? `${cmds} command${cmds > 1 ? 's' : ''}` : '', subs ? `${subs} subagent${subs > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+    return el('details', { class: 'activity', open: open || undefined }, el('summary', {}, summary), ...list.map(actLine));
+  }
+  const modelName = (pid, id) => {
+    if (!id) return '';
+    const info = App.models[pid]; const hit = info && info.models.find(x => x.id === id);
+    if (hit) return hit.label.replace(/\s*\(.*\)$/, '');
+    const m = String(id).match(/^claude-(opus|sonnet|haiku|fable)-(\d+)-(\d+)(\[1m\])?/);
+    if (m) return `${m[1][0].toUpperCase() + m[1].slice(1)} ${m[2]}.${m[3]}${m[4] ? ' · 1M' : ''}`;
+    return id;
+  };
+  const metaLine = m => [m.model && m.model !== 'default' ? modelName(m.providerId, m.model) : '', m.effort && `effort ${m.effort}`].filter(Boolean).join(' · ');
+  function msgNode(m, isLast) {
+    if (m.role === 'notice') return el('div', { class: 'notice' + (/→|instead|switched/.test(m.content) ? ' handoff' : '') }, el('span', {}, m.content),
+      m.kind === 'model' && m.pid === 'claude' ? el('button', { class: 'small', style: 'margin-left:6px', onclick: () => Accounts.update('claude') }, 'Update Claude Code') : null);
+    if (m.role === 'subagent') {
+      const d = el('details', { class: 'sub' + (m.error ? ' error' : '') },
+        el('summary', {}, el('i', { style: `background:${colorOf(m.providerId)}` }), `Subagent: ${m.agentName}`, el('span', { class: 'muted' }, ` · ${m.providerName}${m.model ? ' · ' + modelName(m.providerId, m.model) : ''}${m.error ? ' · failed' : ''}`)),
+        el('div', { class: 'body', html: m.error ? esc(m.content) : md(m.content) }));
+      return el('div', { class: 'msg' }, d);
+    }
+    if (m.role === 'user') return el('div', { class: 'msg user' },
+      (m.file || m.agentId || m.team) ? el('div', { class: 'ufile' }, [m.file ? '📄 ' + App.base(m.file) : '', m.team ? `👥 team of ${m.team.length}` : ''].filter(Boolean).join('  ·  ')) : null,
+      el('div', { class: 'body' }, m.content),
+      el('div', { class: 'actions' }, el('button', { html: icon('copy') + 'Copy', onclick: () => navigator.clipboard.writeText(m.content).then(() => toast('Copied')) }), el('button', { html: icon('edit') + 'Edit', onclick: () => { $('#input').value = m.content; autosize(); $('#input').focus(); } })));
+    const body = el('div', { class: 'body' });
+    if (m.error) body.textContent = m.content; else body.innerHTML = md(m.content);
+    const actions = el('div', { class: 'actions' });
+    if (!m.error) actions.append(el('button', { html: icon('copy') + 'Copy', onclick: () => navigator.clipboard.writeText(m.content).then(() => toast('Copied')) }));
+    if (isLast) actions.append(el('button', { html: icon('retry') + `Ask ${esc((App.prov($('#provider').value) || {}).name || 'again')}`, title: 'Answer the last message again with the selected AI', onclick: () => send(true) }));
+    if (m.error && /outdated/i.test(m.content)) actions.append(el('button', { class: 'primary', onclick: () => Accounts.update('claude') }, 'Update Claude Code'));
+    if (m.error && /model/i.test(m.content)) actions.append(el('button', { onclick: () => { $('#model').focus(); toast('Pick a model in the list under the chat box.'); } }, 'Pick another model'));
+    else if (m.error && /install|sign/i.test(m.content)) actions.append(el('button', { onclick: () => { document.body.classList.remove('side-hidden'); setView('accounts'); } }, 'Open AI accounts'));
+    return el('div', { class: 'msg assistant' + (m.error ? ' error' : '') },
+      el('div', { class: 'who' }, el('span', { style: `color:${m.error ? 'var(--danger)' : colorOf(m.providerId)}` }, m.error ? 'No answer' : (m.providerName || 'AI')),
+        m.agentName ? el('span', { class: 'agent-tag', style: `border-color:${m.agentColor || 'var(--line)'}` }, m.agentName) : null,
+        m.mode && m.mode !== 'ask' && !m.error ? el('span', { class: 'mode-tag' }, m.mode === 'full' ? 'full access' : 'edit') : null,
+        el('span', { class: 'mdl' }, metaLine(m)),
+        el('span', { class: 'time' }, m.at ? fmtTime(m.at) : '')),
+      activityBlock(m.activity), body, actions);
+  }
+  function render() {
+    const box = $('#messages');
+    box.querySelectorAll('.msg, .notice, .teamrun').forEach(n => n.remove());
+    const msgs = session ? session.messages : [];
+    $('#chatEmpty').classList.toggle('hidden', msgs.length > 0);
+    $('#chatTitle').value = session ? session.title : 'New chat';
+    let lastA = -1; msgs.forEach((m, i) => { if (m.role === 'assistant') lastA = i; });
+    const lastU = msgs.map(m => m.role).lastIndexOf('user');
+    const nodes = [];
+    msgs.forEach((m, i) => {
+      const n = msgNode(m, i === lastA && lastA > lastU); nodes.push(n); box.append(n);
+      if (session.summary && session.summary.afterId === m.id) box.append(el('div', { class: 'notice' }, el('span', { title: session.summary.text }, `Everything above is sent to the AIs as a summary written by ${session.summary.by}.`)));
+    });
+    // Relay line: each stretch takes the color of the AI that answered it.
+    const colorAt = i => { for (let j = i; j < msgs.length; j++) { const m = msgs[j]; if (m.role === 'assistant' && !m.error) return colorOf(m.providerId); if (m.role === 'assistant' && m.error) return 'var(--danger)'; } return colorOf($('#provider').value); };
+    msgs.forEach((m, i) => {
+      const c = m.role === 'assistant' ? (m.error ? 'var(--danger)' : colorOf(m.providerId)) : m.role === 'subagent' ? colorOf(m.providerId) : colorAt(i);
+      nodes[i].style.setProperty('--rail', c);
+    });
+    updateMeter();
+    colorize(box);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  // Syntax colors for code in answers (uses the editor's own highlighter once it has loaded).
+  const LANG = { js: 'javascript', jsx: 'javascript', mjs: 'javascript', ts: 'typescript', tsx: 'typescript', py: 'python', sh: 'shell', bash: 'shell', zsh: 'shell', ps1: 'powershell', ps: 'powershell', yml: 'yaml', md: 'markdown', 'c#': 'csharp', cs: 'csharp', 'c++': 'cpp', rb: 'ruby', rs: 'rust', kt: 'kotlin', html: 'html', xml: 'xml', json: 'json', css: 'css', scss: 'scss', sql: 'sql', go: 'go', java: 'java', php: 'php', swift: 'swift', dart: 'dart', cpp: 'cpp', c: 'c', diff: 'plaintext', text: 'plaintext' };
+  function colorize(root) {
+    if (!window.monaco) return;
+    root.querySelectorAll('pre.code:not([data-colored])').forEach(pre => {
+      pre.dataset.colored = '1';
+      const lang = (pre.querySelector('.code-bar span') || {}).textContent || '';
+      const id = LANG[lang.toLowerCase()] || lang.toLowerCase();
+      if (!id || id === 'code' || !monaco.languages.getLanguages().some(l => l.id === id)) return;
+      const code = pre.querySelector('code');
+      monaco.editor.colorize(code.textContent, id, { tabSize: 2 }).then(html => { code.innerHTML = html; }).catch(() => {});
+    });
+  }
+
+  // ---------- composer chips (the visible controls; the hidden selects hold the values) ----------
+  function renderChips() {
+    const p = App.prov($('#provider').value);
+    const ms = $('#model'), es = $('#effort');
+    const mOpt = ms.options[ms.selectedIndex]; const eOpt = es.options[es.selectedIndex];
+    const info = p && App.models[p.id];
+    const modelLabel = mOpt && !mOpt.value.startsWith('__') ? (mOpt.value ? mOpt.textContent.replace(/\s*\(.*\)$/, '') : (info && info.defaultModel ? modelName(p.id, info.defaultModel) : 'default')) : '';
+    const effort = !es.classList.contains('hidden') && es.value ? es.value : '';
+    const chip = $('#aiChip'); chip.innerHTML = '';
+    if (p) chip.append(el('span', { class: 'dot', style: `background:${p.color}` }), el('span', { class: 'label' }, p.name),
+      el('span', { class: 'sub' }, [modelLabel, effort].filter(Boolean).join(' · ')), el('span', { html: icon('chevronDown') }));
+    else chip.append(el('span', { class: 'label' }, 'Connect an AI'));
+    chip.classList.toggle('warn', !!(p && App.cooling(p.id)));
+    // mode
+    const seg = $('#modeSeg'); const dis = $('#mode').disabled;
+    seg.classList.toggle('disabled', dis); seg.title = $('#mode').title;
+    seg.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.mode === $('#mode').value); b.disabled = dis && b.dataset.mode !== 'ask'; });
+    // agent
+    const a = App.agents.find(x => x.id === $('#agent').value);
+    const ac = $('#agentChip'); ac.innerHTML = '';
+    ac.append(el('span', { html: icon('person') }), a ? el('span', { class: 'label' }, a.name) : el('span', { class: 'sub' }, 'Agent'));
+    ac.classList.toggle('on', !!a);
+    if (a) ac.style.setProperty('--c', a.color || 'var(--accent)');
+    const tb = $('#btnTeam'); tb.innerHTML = '';
+    tb.append(el('span', { html: icon('team') }), el('span', { class: team.size ? 'label' : 'sub' }, team.size ? `Team of ${team.size}` : 'Team'));
+    tb.classList.toggle('on', team.size > 0);
+    updateStatusAI();
+  }
+  function aiPopover() {
+    Kit.popover($('#aiChip'), pop => {
+      const cur = $('#provider').value;
+      pop.append(el('div', { class: 'pop-sec' }, 'AI'));
+      const enabled = App.config.order.map(App.prov).filter(p => p && p.enabled);
+      for (const p of enabled) {
+        const st = App.accStatus[p.account];
+        const note = App.cooling(p.id) ? `out of usage until ${fmtTime(App.cooldowns[p.id])}` : p.type !== 'cli' ? (p.model ? 'API · ' + p.model : 'API key') : !st ? '' : !st.installed ? 'not connected' : !st.signedIn ? 'not signed in' : st.outdated ? 'update needed' : 'ready';
+        pop.append(el('div', { class: 'pop-item' + (p.id === cur ? ' sel' : '') + (App.cooling(p.id) ? ' dis' : ''), onclick: () => { setSel('#provider', p.id); Kit.closePopover(); setTimeout(aiPopover, 0); } },
+          el('span', { class: 'dot', style: `background:${p.color}` }), el('span', { class: 'grow' }, el('span', { class: 't' }, p.name), note ? el('span', { class: 'd' }, note) : null),
+          p.id === cur ? el('span', { class: 'ck', html: icon('check') }) : null));
+      }
+      pop.append(el('div', { class: 'pop-sep' }), el('div', { class: 'pop-sec' }, 'Model'));
+      const ms = $('#model');
+      for (const o of ms.options) {
+        if (o.value === '__refresh') continue;
+        pop.append(el('div', { class: 'pop-item' + (o.value === ms.value ? ' sel' : ''), title: o.title || '', onclick: () => { setSel('#model', o.value); Kit.closePopover(); if (o.value !== '__custom') setTimeout(aiPopover, 0); } },
+          el('span', { class: 'grow' }, el('span', { class: 't' }, o.textContent)), o.value === ms.value ? el('span', { class: 'ck', html: icon('check') }) : null));
+      }
+      pop.append(el('div', { class: 'pop-item', onclick: () => { setSel('#model', '__refresh'); Kit.closePopover(); toast('Refreshing the model list…'); } }, el('span', { html: icon('refresh') }), el('span', { class: 'grow muted' }, 'Refresh list from the AI')));
+      const es = $('#effort');
+      if (!es.classList.contains('hidden') && es.options.length > 1) {
+        pop.append(el('div', { class: 'pop-sep' }), el('div', { class: 'pop-sec' }, 'Effort'));
+        const row = el('div', { class: 'pop-efforts' });
+        for (const o of es.options) row.append(el('button', { class: o.value === es.value ? 'on' : '', title: o.textContent, onclick: () => { setSel('#effort', o.value); Kit.closePopover(); setTimeout(aiPopover, 0); } }, o.value || 'default'));
+        pop.append(row);
+      }
+      const sw = el('label', { class: 'switch' }, el('input', { type: 'checkbox', checked: $('#autoSwitch').checked, onchange: e => { $('#autoSwitch').checked = e.target.checked; $('#autoSwitch').dispatchEvent(new Event('change')); } }), el('span'));
+      pop.append(el('div', { class: 'pop-sep' }), el('label', { class: 'pop-foot' }, sw, el('span', {}, 'When this AI runs out of usage, continue with the next one')));
+    }, { place: 'top' });
+  }
+  function agentPopover() {
+    Kit.popover($('#agentChip'), pop => {
+      const cur = $('#agent').value;
+      pop.append(el('div', { class: 'pop-item' + (!cur ? ' sel' : ''), onclick: () => { setSel('#agent', ''); Kit.closePopover(); } }, el('span', { class: 'grow' }, el('span', { class: 't' }, 'No agent'), el('span', { class: 'd' }, 'The AI answers as itself')), !cur ? el('span', { class: 'ck', html: icon('check') }) : null));
+      if (App.agents.length) pop.append(el('div', { class: 'pop-sep' }));
+      for (const a of App.agents) pop.append(el('div', { class: 'pop-item' + (a.id === cur ? ' sel' : ''), onclick: () => { setSel('#agent', a.id); Kit.closePopover(); } },
+        el('span', { class: 'dot', style: `background:${a.color || '#888'}` }), el('span', { class: 'grow' }, el('span', { class: 't' }, a.name), el('span', { class: 'd' }, a.description || '')), a.id === cur ? el('span', { class: 'ck', html: icon('check') }) : null));
+      pop.append(el('div', { class: 'pop-sep' }), el('div', { class: 'pop-item', onclick: () => { Kit.closePopover(); document.body.classList.remove('side-hidden'); setView('agents'); } }, el('span', { html: icon('agents') }), el('span', { class: 'grow' }, 'Manage agents')));
+    }, { place: 'top' });
+  }
+  function setSel(sel, v) { const s = $(sel); if (![...s.options].some(o => o.value === v) && s.tagName === 'SELECT') s.append(el('option', { value: v }, v)); s.value = v; s.dispatchEvent(new Event('change')); }
+  $('#aiChip').onclick = aiPopover;
+  $('#agentChip').onclick = agentPopover;
+  $('#modeSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled) return; $('#mode').value = b.dataset.mode; $('#mode').dataset.touched = '1'; renderChips(); });
+  $('#btnHistory').onclick = () => { document.body.classList.remove('side-hidden'); setView('chats'); };
+  const SUGGEST = ['Explain how this project is structured', 'Find bugs in the open file', 'Write tests for the open file', 'Add a README for this project'];
+  $('#suggest').append(...SUGGEST.map(t => el('button', { onclick: () => { $('#input').value = t; autosize(); $('#input').focus(); } }, t)));
+
+  // ---------- AI / model / effort pickers ----------
+  function renderProviders() {
+    const sel = $('#provider'); const cur = sel.value || (session && session.providerId) || App.config.defaultProvider;
+    sel.innerHTML = '';
+    const enabled = App.config.order.map(App.prov).filter(p => p && p.enabled);
+    for (const p of enabled) {
+      let label = p.name;
+      if (App.cooling(p.id)) label += ' (out of usage)';
+      else if (p.type === 'cli' && App.accStatus[p.account] && !App.accStatus[p.account].installed) label += ' (not connected)';
+      sel.append(el('option', { value: p.id }, label));
+    }
+    if (!enabled.length) sel.append(el('option', { value: '' }, 'No AI enabled'));
+    const want = (session && session.providerId) || cur;
+    sel.value = enabled.some(p => p.id === want) ? want : (enabled[0] ? enabled[0].id : '');
+    sel.style.borderColor = colorOf(sel.value);
+    $('#autoSwitch').checked = !!App.config.autoSwitch;
+    updateModeAvailability();
+    loadModels(sel.value);
+  }
+  async function loadModels(pid, refresh, want) {
+    const p = App.prov(pid); const ms = $('#model'), es = $('#effort');
+    if (!p) { ms.innerHTML = ''; es.innerHTML = ''; return; }
+    if (!App.models[pid] || refresh) {
+      ms.innerHTML = ''; ms.append(el('option', { value: p.model || '' }, 'loading models…'));
+      try { App.models[pid] = await C.ai.models(pid, !!refresh); } catch (_) { App.models[pid] = { models: [], efforts: [] }; }
+      if ($('#provider').value !== pid) return;
+    }
+    fillModelSelect(p, want);
+  }
+  function fillModelSelect(p, want = {}) {
+    const info = App.models[p.id] || { models: [], efforts: [] };
+    const ms = $('#model'), es = $('#effort');
+    const curModel = want.model !== undefined ? want.model : (p.model || '');
+    ms.innerHTML = '';
+    const defLabel = p.type === 'cli' ? (info.defaultModel ? `Default (${info.defaultModel})` : 'Default model') : (p.model ? '' : 'Choose a model…');
+    if (p.type === 'cli') ms.append(el('option', { value: '' }, defLabel));
+    const ids = new Set();
+    for (const m of info.models) { if (p.type === 'cli' && m.id === 'default') continue; ids.add(m.id); ms.append(el('option', { value: m.id, title: m.description || '' }, m.label || m.id)); }
+    if (curModel && !ids.has(curModel) && !(p.type === 'cli' && curModel === 'default')) ms.append(el('option', { value: curModel }, curModel));
+    if (p.type !== 'cli' && !curModel) ms.prepend(el('option', { value: '' }, 'Choose a model…'));
+    ms.append(el('option', { value: '__custom' }, 'Other model…'));
+    ms.append(el('option', { value: '__refresh' }, '⟳ Refresh list'));
+    ms.value = p.type === 'cli' && curModel === 'default' ? '' : curModel;
+    ms.title = `Model for ${p.name}` + (info.source && info.source !== 'none' ? ` (list from ${info.source})` : '');
+    // effort
+    const m = info.models.find(x => x.id === (ms.value || info.defaultModel));
+    const efforts = (m && m.efforts && m.efforts.length ? m.efforts : info.efforts) || [];
+    es.innerHTML = '';
+    es.classList.toggle('hidden', !efforts.length);
+    es.append(el('option', { value: '' }, m && m.defaultEffort ? `⚡ default (${m.defaultEffort})` : '⚡ default'));
+    for (const e of efforts) es.append(el('option', { value: e }, `⚡ ${e}`));
+    const curEffort = want.effort !== undefined ? want.effort : (p.effort || '');
+    if (curEffort && !efforts.includes(curEffort)) es.append(el('option', { value: curEffort }, `⚡ ${curEffort}`));
+    es.value = curEffort;
+    renderChips();
+  }
+  async function persistModel(pid, patch) {
+    if (applyingAgent) return;
+    const cfg = JSON.parse(JSON.stringify(App.config));
+    Object.assign(cfg.providers.find(x => x.id === pid), patch);
+    App.config = await C.ai.saveConfig(cfg);
+  }
+  $('#model').onchange = async e => {
+    const pid = $('#provider').value; const p = App.prov(pid); let v = e.target.value;
+    if (v === '__refresh') { await loadModels(pid, true); return; }
+    if (v === '__custom') {
+      v = await askText(`Model id for ${p.name}`, p.model || '', 'Use');
+      if (!v) { fillModelSelect(p); return; }
+    }
+    $('#agent').value = $('#agent').value; // keep agent, but this message uses the picked model
+    await persistModel(pid, { model: v });
+    fillModelSelect(App.prov(pid), { model: v });
+  };
+  $('#effort').onchange = e => persistModel($('#provider').value, { effort: e.target.value });
+
+  function updateModeAvailability() {
+    const p = App.prov($('#provider').value);
+    const canAct = !!App.folder && p && p.type === 'cli';
+    $('#mode').disabled = !canAct;
+    $('#mode').title = !App.folder ? 'Open a folder to let AIs edit files' : (p && p.type !== 'cli') ? 'API AIs can only chat. Use a subscription AI to edit files.' : 'What the AI may do';
+    if (!canAct) $('#mode').value = 'ask'; else if (!$('#mode').dataset.touched) $('#mode').value = App.config.defaultMode || 'edit';
+    renderChips();
+  }
+  function updateMeter() {
+    if (!session) { $('#ctxMeter').textContent = ''; return; }
+    let msgs = session.messages.filter(m => (m.role === 'user' || m.role === 'assistant') && !m.error);
+    let chars = 0;
+    if (session.summary) { const i = msgs.findIndex(m => m.id === session.summary.afterId); if (i >= 0) { msgs = msgs.slice(i + 1); chars += session.summary.text.length; } }
+    chars += msgs.reduce((a, m) => a + m.content.length, 0);
+    const p = App.prov($('#provider').value); const max = p ? Number(p.maxContextChars) || 300000 : 0;
+    const k = n => n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k' : String(n);
+    $('#ctxMeter').textContent = chars ? `${k(Math.round(chars / 4))} tok` : '';
+    $('#ctxMeter').title = `Shared context ≈ ${k(Math.round(chars / 4))} tokens` + (max ? ` of ~${k(Math.round(max / 4))} for this AI` : '') + '. Use ⇊ to compact.';
+    $('#ctxMeter').style.color = max && chars > max * 0.8 ? 'var(--danger)' : '';
+  }
+  function updateAttach() {
+    const p = Editor.activePath(); const a = $('#attach');
+    if (!p || !App.folder) { a.classList.add('hidden'); return; }
+    a.classList.remove('hidden'); a.innerHTML = '';
+    const sel = Editor.selection();
+    a.append(el('label', { title: 'Tell the AI which file you are looking at' }, el('input', { type: 'checkbox', checked: a.dataset.off !== '1', onchange: e => { a.dataset.off = e.target.checked ? '' : '1'; } }),
+      ' 📄 ' + App.rel(p) + (sel ? ` (selection: ${sel.split('\n').length} lines)` : '')));
+  }
+  function updateStatusAI() {
+    const p = App.prov($('#provider').value);
+    const info = p && App.models[p.id];
+    const mv = $('#model').value && !$('#model').value.startsWith('__') ? $('#model').value : (info && info.defaultModel) || '';
+    const model = p && mv ? ' · ' + modelName(p.id, mv) : '';
+    $('#stAI').textContent = p ? `✦ ${p.name}${model}${App.config.autoSwitch ? ' · auto-switch' : ''}` : '';
+  }
+
+  // ---------- agents & team ----------
+  function renderAgents() {
+    const sel = $('#agent'); const cur = sel.value;
+    sel.innerHTML = ''; sel.append(el('option', { value: '' }, 'No agent'));
+    for (const a of App.agents) sel.append(el('option', { value: a.id }, `${a.scope === 'project' ? '📁 ' : ''}${a.name}`));
+    sel.value = App.agents.some(a => a.id === cur) ? cur : '';
+    for (const id of [...team]) if (!App.agents.some(a => a.id === id)) team.delete(id);
+    renderTeam(); renderChips();
+  }
+  async function applyAgent(id) {
+    const a = App.agents.find(x => x.id === id);
+    if (!a) return;
+    applyingAgent = true;
+    try {
+      if (a.ai && App.prov(a.ai) && App.prov(a.ai).enabled) { $('#provider').value = a.ai; $('#provider').style.borderColor = colorOf(a.ai); updateModeAvailability(); }
+      await loadModels($('#provider').value, false, { model: a.model || undefined, effort: a.effort || undefined });
+      if (a.mode && !$('#mode').disabled) { $('#mode').value = a.mode; $('#mode').dataset.touched = '1'; }
+      updateStatusAI();
+    } finally { applyingAgent = false; }
+  }
+  function renderTeam() {
+    const bar = $('#teamBar'); bar.innerHTML = '';
+    renderChips();
+    if (bar.classList.contains('hidden')) return;
+    if (!App.agents.length) { bar.append(el('span', { class: 'muted' }, 'No agents yet. '), el('a', { href: '#', onclick: e => { e.preventDefault(); Agents.openEditor(); } }, 'Create one')); return; }
+    bar.append(el('span', { class: 'muted small' }, 'Subagents (run in parallel, read-only, report to the lead):'));
+    for (const a of App.agents) {
+      const prov = a.ai && App.prov(a.ai);
+      bar.append(el('label', { class: 'tchip' + (team.has(a.id) ? ' on' : ''), title: a.description || '' },
+        el('input', { type: 'checkbox', checked: team.has(a.id), onchange: e => { if (e.target.checked) team.add(a.id); else team.delete(a.id); renderTeam(); } }),
+        el('i', { style: `background:${a.color || '#888'}` }), a.name, prov ? el('small', { class: 'muted' }, ` · ${prov.name}`) : null));
+    }
+    if (team.size) bar.append(el('a', { href: '#', class: 'small', onclick: e => { e.preventDefault(); team.clear(); renderTeam(); } }, 'clear'));
+  }
+  $('#btnTeam').onclick = () => { $('#teamBar').classList.toggle('hidden'); renderTeam(); };
+  $('#agent').onchange = e => { if (e.target.value) applyAgent(e.target.value); renderChips(); };
+
+  // ---------- chat list ----------
+  async function renderList() {
+    const all = $('#chatsAll').checked;
+    const list = await C.chats.list(all ? undefined : (App.folder || null));
+    const box = $('#chatList'); box.innerHTML = '';
+    if (!list.length) box.append(el('p', { class: 'muted pad' }, 'No chats yet.'));
+    for (const s of list) {
+      box.append(el('div', { class: 'citem' + (session && session.id === s.id ? ' active' : ''), onclick: () => openChat(s.id), title: s.folder || 'No folder' },
+        el('i', { style: `background:${colorOf(s.providerId)}` }),
+        el('div', { class: 'ct' }, el('div', {}, s.title), el('small', { class: 'muted' }, (all && s.folder ? App.base(s.folder) + ' · ' : '') + new Date(s.updatedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }))),
+        el('b', { title: 'Delete', onclick: async e => { e.stopPropagation(); if (!confirm('Delete this chat?')) return; await C.chats.remove(s.id); if (session && session.id === s.id) { session = null; await openForFolder(); } renderList(); } }, '×')));
+    }
+  }
+
+  // ---------- actions ----------
+  async function openChat(id) {
+    const s = await C.chats.get(id); if (!s) return;
+    session = s; renderProviders(); render(); renderList(); updateStatusAI();
+    App.state.lastChat = Object.assign({}, App.state.lastChat, { [App.folder || '_']: id }); C.state.set({ lastChat: App.state.lastChat });
+  }
+  async function newChat() {
+    if (busy) return;
+    session = await C.chats.create(App.folder || null, $('#provider').value || undefined);
+    await openChat(session.id); toggleChat(true);
+  }
+  async function openForFolder() {
+    await reloadAgents();
+    const key = App.folder || '_';
+    const last = (App.state.lastChat || {})[key];
+    const list = await C.chats.list(App.folder || null);
+    const pick = list.find(s => s.id === last) || list[0];
+    if (pick) await openChat(pick.id); else { session = null; renderProviders(); render(); }
+    renderList();
+  }
+  async function reloadAgents() {
+    try { App.agents = await C.agents.list(App.folder || null); } catch (_) { App.agents = []; }
+    renderAgents(); if (typeof Agents !== 'undefined') { Agents.render(); Agents.detect(); }
+  }
+  async function send(retry = false) {
+    if (busy) return;
+    const input = $('#input');
+    const content = input.value.trim();
+    if (!retry && !content) return;
+    const providerId = $('#provider').value;
+    if (!providerId) return toast('Connect an AI first (AI accounts).');
+    const p = App.prov(providerId);
+    const mv = $('#model').value;
+    if (p.type !== 'cli' && (!mv || mv.startsWith('__'))) return toast(`Choose a model for ${p.name} first.`);
+    if (!session) session = await C.chats.create(App.folder || null, providerId);
+    const attachOn = !$('#attach').classList.contains('hidden') && $('#attach').dataset.off !== '1';
+    const activeFile = attachOn ? Editor.activePath() : null;
+    const selection = attachOn ? Editor.selection() : '';
+    if (!retry) { input.value = ''; autosize(); }
+    setBusy(true);
+    try {
+      await Editor.saveAll(); // the AI should see what you see
+      await C.ai.send({
+        sessionId: session.id, content, providerId, retry, mode: $('#mode').disabled ? 'ask' : $('#mode').value, activeFile, selection,
+        model: mv.startsWith('__') ? '' : mv, effort: $('#effort').classList.contains('hidden') ? '' : $('#effort').value,
+        agentId: $('#agent').value || null, team: [...team]
+      });
+    } catch (e) {
+      if (live) { live.node.remove(); live = null; }
+      toast(clean(e));
+      if (!retry && content && !input.value) { input.value = content; autosize(); }
+    } finally { setBusy(false); $('#stAI').textContent = ''; updateStatusAI(); }
+  }
+  function setBusy(b) { busy = b; $('#send').classList.toggle('hidden', b); $('#stop').classList.toggle('hidden', !b); $('#btnCompact').disabled = b; document.body.classList.toggle('ai-busy', b); }
+  async function compact() {
+    if (!session || busy) return;
+    if (!confirm('Ask the selected AI to summarize this chat so far? Older messages are then sent as that summary, which saves context and usage for every AI.')) return;
+    setBusy(true); status('Compacting chat…');
+    try { await C.chats.patch(session.id, { providerId: $('#provider').value }); const r = await C.ai.compact(session.id); session = r.session; App.cooldowns = r.cooldowns || {}; render(); status('Chat compacted'); }
+    catch (e) { toast('Compact failed: ' + clean(e)); }
+    finally { setBusy(false); }
+  }
+  function mention(p) {
+    toggleChat(true);
+    const i = $('#input'); i.value = (i.value ? i.value + ' ' : '') + '`' + App.rel(p) + '` '; autosize(); i.focus();
+  }
+  function useAgent(id, asTeamMember) {
+    toggleChat(true);
+    if (asTeamMember) { team.add(id); $('#teamBar').classList.remove('hidden'); renderTeam(); }
+    else { $('#agent').value = id; applyAgent(id); }
+    $('#input').focus();
+  }
+  function focusWithSelection() { updateAttach(); $('#input').focus(); }
+  function autosize() { const t = $('#input'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, innerHeight * 0.35) + 'px'; }
+
+  $('#messages').addEventListener('click', e => {
+    const b = e.target.closest('.code-bar button'); if (!b) return;
+    const code = b.closest('pre').querySelector('code').textContent;
+    if (b.dataset.act === 'copy') { navigator.clipboard.writeText(code); b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1200); }
+    if (b.dataset.act === 'insert') Editor.insertAtCursor(code);
+  });
+  $('#input').addEventListener('input', autosize);
+  $('#input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  $('#input').addEventListener('focus', updateAttach);
+  $('#send').onclick = () => send();
+  $('#stop').onclick = () => session && C.ai.cancel(session.id);
+  $('#btnNewChat').onclick = $('#btnNewChatSide').onclick = newChat;
+  $('#btnCompact').onclick = compact;
+  $('#chatsAll').onchange = renderList;
+  $('#mode').onchange = e => { e.target.dataset.touched = '1'; };
+  $('#provider').onchange = async e => {
+    $('#provider').style.borderColor = colorOf(e.target.value); updateModeAvailability(); updateMeter();
+    await loadModels(e.target.value); updateStatusAI();
+    if (session) { session = await C.chats.patch(session.id, { providerId: e.target.value }); render(); }
+  };
+  $('#autoSwitch').onchange = async e => {
+    const cfg = JSON.parse(JSON.stringify(App.config)); cfg.autoSwitch = e.target.checked;
+    App.config = await C.ai.saveConfig(cfg); updateStatusAI();
+    toast(e.target.checked ? 'Auto-switch on: when an AI runs out, the next one continues.' : 'Auto-switch off.');
+  };
+  $('#chatTitle').addEventListener('change', async e => { if (session) { session = await C.chats.patch(session.id, { title: e.target.value }); renderList(); } });
+  $('#chatTitle').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+  setInterval(() => { if (Object.keys(App.cooldowns).length && !busy) renderProviders(); }, 60000);
+
+  return { colorize, renderChips, aiPopover, render, renderProviders, renderList, openForFolder, newChat, mention, focusWithSelection, updateAttach, updateStatusAI, reloadAgents, useAgent, clearModels: () => { App.models = {}; } };
+})();

@@ -1,0 +1,63 @@
+'use strict';
+// Settings and chats, saved in the app's data folder (%APPDATA%\Codidor on Windows).
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { defaultConfig } = require('./defaults');
+
+let DATA, SESS, WORK, CONFIG, STATE;
+function init(dataDir) {
+  DATA = dataDir; SESS = path.join(DATA, 'chats'); WORK = path.join(DATA, 'scratch');
+  CONFIG = path.join(DATA, 'config.json'); STATE = path.join(DATA, 'state.json');
+  fs.mkdirSync(SESS, { recursive: true }); fs.mkdirSync(WORK, { recursive: true });
+}
+
+const newId = () => Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
+const validId = id => typeof id === 'string' && /^[a-z0-9]{6,40}$/.test(id);
+function writeJson(file, obj) { const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8'); fs.renameSync(tmp, file); }
+function readJson(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return fallback; } }
+
+function loadConfig() {
+  const def = defaultConfig();
+  if (!fs.existsSync(CONFIG)) { writeJson(CONFIG, def); return def; }
+  const cfg = Object.assign({}, def, readJson(CONFIG, {}));
+  if (!Array.isArray(cfg.providers)) cfg.providers = def.providers;
+  // Upgrade settings from older versions: add new fields (model, effort, ...) to built-in AIs.
+  for (const p of cfg.providers) {
+    const d = def.providers.find(x => x.id === p.id);
+    if (d) for (const [k, v] of Object.entries(d)) if (p[k] === undefined) p[k] = JSON.parse(JSON.stringify(v));
+  }
+  // Claude aliases ("opus") become exact IDs, so an outdated Claude Code can't map them to retired models.
+  const CLAUDE_IDS = { default: '', best: 'claude-opus-5-5', opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5', fable: 'claude-fable-5-2', 'opus[1m]': 'claude-opus-5-5[1m]', 'sonnet[1m]': 'claude-sonnet-5-5[1m]' };
+  for (const p of cfg.providers) if (p.models === 'claude' && Object.prototype.hasOwnProperty.call(CLAUDE_IDS, p.model)) p.model = CLAUDE_IDS[p.model];
+  // v2 -> v3: Codex used whatever model was in its own config file, which can be outdated. Use the account default.
+  if ((cfg.version || 0) < 3) { cfg.version = 3; writeJson(CONFIG, cfg); }
+  const ids = cfg.providers.map(p => p.id);
+  cfg.order = (Array.isArray(cfg.order) ? cfg.order : []).filter(id => ids.includes(id)).concat(ids.filter(id => !(cfg.order || []).includes(id)));
+  return cfg;
+}
+const saveConfig = cfg => writeJson(CONFIG, cfg);
+
+// Small UI state: recent folders, last chat per folder, layout.
+const loadState = () => readJson(STATE, { recent: [], lastChat: {}, layout: {} });
+const saveState = s => writeJson(STATE, s);
+
+const sessionFile = id => { if (!validId(id)) throw new Error('bad id'); return path.join(SESS, `${id}.json`); };
+const getSession = id => { const f = sessionFile(id); return fs.existsSync(f) ? readJson(f, null) : null; };
+function saveSession(s) { s.updatedAt = Date.now(); writeJson(sessionFile(s.id), s); return s; }
+function createSession(folder, providerId) {
+  return saveSession({ id: newId(), title: 'New chat', folder: folder || null, createdAt: Date.now(), updatedAt: Date.now(), providerId, messages: [], summary: null });
+}
+function deleteSession(id) {
+  const f = sessionFile(id); if (fs.existsSync(f)) fs.unlinkSync(f);
+  fs.rmSync(path.join(WORK, id), { recursive: true, force: true });
+}
+function listSessions(folder) {
+  const norm = f => (f || '').toLowerCase();
+  return fs.readdirSync(SESS).filter(f => f.endsWith('.json')).map(f => {
+    const s = readJson(path.join(SESS, f), null); if (!s) return null;
+    return { id: s.id, title: s.title, folder: s.folder, updatedAt: s.updatedAt, providerId: s.providerId, count: s.messages.length };
+  }).filter(s => s && (folder === undefined || norm(s.folder) === norm(folder))).sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+module.exports = { init, newId, validId, loadConfig, saveConfig, loadState, saveState, getSession, saveSession, createSession, deleteSession, listSessions, scratch: id => path.join(WORK, id), dataDir: () => DATA };

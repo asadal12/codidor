@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' codidor:; script-src 'self' codidor:; style-src 'self' codidor: 'unsafe-inline'; img-src 'self' codidor: data:; font-src 'self' codidor: data:; worker-src 'self' codidor: blob:; connect-src 'self' codidor:">
+<title>Codidor</title>
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/instrument-sans/index.css">
+<link rel="stylesheet" href="../../node_modules/@fontsource-variable/jetbrains-mono/index.css">
+<link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="dark">
+<header id="titlebar">
+  <div class="tb-left">
+    <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+    <nav id="menuBar">
+      <button data-menu="file">File</button>
+      <button data-menu="view">View</button>
+      <button data-menu="ai">AI</button>
+      <button data-menu="help">Help</button>
+    </nav>
+  </div>
+  <button id="paletteBtn" title="Search files and commands (Ctrl+P)"><span data-icon="search"></span><span id="paletteLabel">Search files and commands</span><kbd>Ctrl P</kbd></button>
+  <div class="tb-right"></div>
+</header>
+
+<div id="app">
+  <nav id="activity" aria-label="Views">
+    <button data-view="projects" class="act" title="Projects"><span data-icon="project"></span></button>
+    <button data-view="explorer" class="act active" title="Files (Ctrl+Shift+E)"><span data-icon="files"></span></button>
+    <button data-view="chats" class="act" title="Chat history"><span data-icon="history"></span></button>
+    <button data-view="agents" class="act" title="Agents (Ctrl+Shift+A)"><span data-icon="agents"></span></button>
+    <button data-view="usage" class="act" title="Usage (Ctrl+Shift+U)"><span data-icon="gauge"></span></button>
+    <button data-view="accounts" class="act" title="AI accounts"><span data-icon="plug"></span><i id="accBadge" class="badge-dot hidden"></i></button>
+    <div class="spacer"></div>
+    <button id="actChat" class="act" title="AI chat (Ctrl+L)"><span data-icon="spark"></span></button>
+    <button id="actSettings" class="act" title="Settings (Ctrl+,)"><span data-icon="gear"></span></button>
+  </nav>
+
+  <aside id="side">
+    <section id="view-projects" class="view hidden">
+      <header class="vhead"><span>Projects</span><div class="spacer"></div><button class="tbtn" id="btnNewProject" title="New project"><span data-icon="plus"></span></button></header>
+      <p class="muted pad side-intro">A project is a folder with its own instructions and files that every AI gets in each message.</p>
+      <div id="projSuggest" class="detect info hidden"></div>
+      <div id="projectList"></div>
+    </section>
+    <section id="view-explorer" class="view">
+      <header class="vhead"><span id="folderName">No folder</span><div class="spacer"></div>
+        <button class="tbtn" id="btnNewFile" title="New file"><span data-icon="filePlus"></span></button>
+        <button class="tbtn" id="btnNewFolder" title="New folder"><span data-icon="folderPlus"></span></button>
+        <button class="tbtn" id="btnRefresh" title="Refresh"><span data-icon="refresh"></span></button>
+        <button class="tbtn" id="btnOpenFolder" title="Open folder (Ctrl+O)"><span data-icon="folderOpen"></span></button>
+      </header>
+      <div id="tree" tabindex="0"></div>
+      <div id="noFolder" class="side-empty">
+        <p>Open a folder to browse files and let the AIs work on your code.</p>
+        <button class="primary" id="btnOpenFolder2">Open folder</button>
+        <div id="recentSide"></div>
+      </div>
+    </section>
+    <section id="view-chats" class="view hidden">
+      <header class="vhead"><span>Chats</span><div class="spacer"></div><button class="tbtn" id="btnNewChatSide" title="New chat"><span data-icon="plus"></span></button></header>
+      <label class="row small pad-x"><input type="checkbox" id="chatsAll"> Show chats from all folders</label>
+      <div id="chatList"></div>
+    </section>
+    <section id="view-agents" class="view hidden">
+      <header class="vhead"><span>Agents</span><div class="spacer"></div>
+        <button class="tbtn" id="btnAgentFromDoc" title="Create agents from a document"><span data-icon="wand"></span></button>
+        <button class="tbtn" id="btnAgentImport" title="Import .md files as agents"><span data-icon="import"></span></button>
+        <button class="tbtn" id="btnNewAgent" title="New agent"><span data-icon="plus"></span></button></header>
+      <input type="file" id="agentFileInput" accept=".md,.markdown,.txt" multiple class="hidden">
+      <div id="claudeDetect" class="detect hidden"></div>
+      <p class="muted pad side-intro">A role with its own instructions, AI, model and permission. Use one in the chat, or pick several as a team: they work in parallel and the lead combines their work.</p>
+      <div id="agentList"></div>
+      <div id="agentDrop" class="dropzone">Drop .md files here to turn them into agents</div>
+      <div class="pad"><select id="agentTemplate" class="full"><option value="">Add from a template…</option></select></div>
+    </section>
+    <section id="view-usage" class="view hidden">
+      <header class="vhead"><span>Usage</span><div class="spacer"></div><button class="tbtn" id="btnUsageRefresh" title="Refresh"><span data-icon="refresh"></span></button></header>
+      <div id="usageList"><p class="muted pad">Loading…</p></div>
+    </section>
+    <section id="view-accounts" class="view hidden">
+      <header class="vhead"><span>AI accounts</span><div class="spacer"></div><button class="tbtn" id="btnAccRefresh" title="Check again"><span data-icon="refresh"></span></button></header>
+      <p class="muted pad side-intro">Connect each AI you pay for. Codidor installs the company's official app and opens its sign-in in your browser.</p>
+      <div id="accList"></div>
+      <p class="muted pad small">Using an API key or a local model? Add it in <a href="#" id="accToSettings">Settings</a>.</p>
+    </section>
+  </aside>
+  <div class="vsplit" data-resize="side"></div>
+
+  <main id="center">
+    <div id="editorArea">
+      <div id="tabs"></div>
+      <div id="editorHost"></div>
+      <div id="welcome">
+        <div class="wel">
+          <svg class="wel-relay" viewBox="0 0 520 120" aria-hidden="true">
+            <path d="M8 22 C 160 22, 200 60, 300 60" class="s s1"/>
+            <path d="M8 60 L 300 60" class="s s2"/>
+            <path d="M8 98 C 160 98, 200 60, 300 60" class="s s3"/>
+            <path d="M300 60 L 512 60" class="s s0"/>
+            <circle cx="300" cy="60" r="5" class="knot"/>
+          </svg>
+          <h1>Codidor</h1>
+          <p class="lede">Claude, ChatGPT and Gemini work in one conversation. When one runs out, the next picks up exactly where it stopped.</p>
+          <div class="wel-grid">
+            <section>
+              <h3>Start</h3>
+              <a href="#" id="welNewProject" class="wel-link"><span data-icon="project"></span>New project</a>
+              <a href="#" id="welOpen" class="wel-link"><span data-icon="folderOpen"></span>Open a folder</a>
+              <a href="#" id="welChat" class="wel-link"><span data-icon="spark"></span>Chat without a folder</a>
+              <a href="#" id="welPalette" class="wel-link"><span data-icon="search"></span>Find a command</a>
+              <h3>Projects</h3>
+              <div id="welProjects" class="muted">Projects you create appear here.</div>
+              <h3>Recent folders</h3>
+              <div id="recentList" class="muted">Folders you open appear here.</div>
+            </section>
+            <section>
+              <h3>Your AIs</h3>
+              <div id="welAccounts"></div>
+            </section>
+          </div>
+          <p class="keys"><kbd>Ctrl P</kbd> open a file <kbd>Ctrl Shift P</kbd> commands <kbd>Ctrl L</kbd> ask AI <kbd>Ctrl J</kbd> terminal</p>
+        </div>
+      </div>
+    </div>
+    <div class="hsplit" data-resize="panel"></div>
+    <section id="panel" class="collapsed">
+      <header id="termTabs"><span class="ptitle">Terminal</span><div id="termTabList"></div><div class="spacer"></div>
+        <button class="tbtn" id="btnNewTerm" title="New terminal"><span data-icon="plus"></span></button>
+        <button class="tbtn" id="btnKillTerm" title="Close terminal"><span data-icon="trash"></span></button>
+        <button class="tbtn" id="btnTogglePanel" title="Hide panel (Ctrl+J)"><span data-icon="chevronDown"></span></button>
+      </header>
+      <div id="termHost"></div>
+    </section>
+  </main>
+  <div class="vsplit" data-resize="chat"></div>
+
+  <aside id="chat">
+    <header class="chead">
+      <input id="chatTitle" value="New chat" spellcheck="false" aria-label="Chat title">
+      <button class="tbtn" id="btnHistory" title="Chat history"><span data-icon="history"></span></button>
+      <button class="tbtn" id="btnCompact" title="Compact: summarize older messages to save context"><span data-icon="compress"></span></button>
+      <button class="tbtn" id="btnNewChat" title="New chat"><span data-icon="plus"></span></button>
+    </header>
+    <div id="messages">
+      <div id="chatEmpty" class="chat-empty">
+        <h3>What should we build?</h3>
+        <p class="muted">Every AI sees the whole conversation, so you can switch at any time. If one runs out of usage, the next one carries on.</p>
+        <div class="suggest" id="suggest"></div>
+      </div>
+    </div>
+    <footer id="composer">
+      <div id="teamBar" class="team-bar hidden"></div>
+      <div class="compose-card">
+        <div id="attach" class="attach hidden"></div>
+        <textarea id="input" rows="2" placeholder="Ask, or describe a change…"></textarea>
+        <div class="compose-bar">
+          <button id="aiChip" class="chip ai-chip" title="AI, model and effort"></button>
+          <div id="modeSeg" class="seg" role="radiogroup" aria-label="Permission">
+            <button data-mode="ask" title="Answers only, changes nothing">Ask</button>
+            <button data-mode="edit" title="May edit files in this folder">Edit</button>
+            <button data-mode="full" title="May edit files and run commands">Full</button>
+          </div>
+          <div class="brk"></div>
+          <button id="agentChip" class="chip" title="Agent for this message"></button>
+          <button id="btnTeam" class="chip" title="Subagents: work in parallel and report to the lead"></button>
+          <div class="spacer"></div>
+          <span id="ctxMeter" class="meter"></span>
+          <button id="send" class="send" title="Send (Enter)"><span data-icon="send"></span></button>
+          <button id="stop" class="send stop hidden" title="Stop"><span data-icon="stop"></span></button>
+        </div>
+      </div>
+      <div id="rawCtrls" class="hidden" aria-hidden="true">
+        <select id="provider"></select><select id="model"></select><select id="effort"></select>
+        <select id="mode"><option value="ask">Ask</option><option value="edit">Edit files</option><option value="full">Full access</option></select>
+        <select id="agent"><option value="">No agent</option></select>
+        <input type="checkbox" id="autoSwitch">
+      </div>
+    </footer>
+  </aside>
+</div>
+<footer id="status">
+  <span id="stFolder"></span><span id="stAI"></span><div class="spacer"></div><span id="stMsg"></span><span id="stPos"></span><span id="stLang"></span>
+</footer>
+
+<div id="ctxMenu" class="menu hidden"></div>
+<div id="popover" class="popover hidden"></div>
+<div id="palette" class="palette hidden"><div class="pal-box"><input id="palInput" spellcheck="false" autocomplete="off"><div id="palList"></div></div></div>
+<div id="modal" class="modal hidden"><div class="sheet" id="sheet"></div></div>
+<div id="toasts"></div>
+<div id="toast" class="hidden"></div>
+
+<script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+<script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="icons.js"></script>
+<script src="md.js"></script>
+<script src="ui.js"></script>
+<script src="terminal.js"></script>
+<script src="explorer.js"></script>
+<script src="editor.js"></script>
+<script src="chat.js"></script>
+<script src="accounts.js"></script>
+<script src="agents.js"></script>
+<script src="usage.js"></script>
+<script src="projects.js"></script>
+<script src="settings.js"></script>
+<script src="kit.js"></script>
+<script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
+<script src="boot.js"></script>
+</body>
+</html>
