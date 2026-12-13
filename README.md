@@ -8,7 +8,7 @@ Codidor fixes that for me. It's a small code editor for Windows where all three 
 
 ## Download
 
-Get `Codidor-Setup-0.7.2.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
+Get `Codidor-Setup-0.8.0.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
 
 The installer isn't code-signed yet, so Windows will probably show "Windows protected your PC". Click **More info** and then **Run anyway**.
 
@@ -49,6 +49,8 @@ To save tokens, nothing is sent twice. When an AI answers again, it continues it
 You can see every file it reads or edits and every command it runs while it works. If it goes the wrong way, just type a correction and press Enter: Codidor stops it, keeps everything it did and wrote so far, and sends your message. The Stop button keeps its work too, and **Continue** lets it carry on.
 
 ![Picking AI, model and effort](docs/screenshots/picker.png)
+
+**Search.** Ctrl+Shift+F searches all files in your project, with match case, whole word, regex and file filters. Click a result to jump to that line. In the Chats view you can search all your chats, and Ctrl+F finds text inside the open chat. The **Chat** button at the top right (or Ctrl+Alt+B) hides the chat when you want the whole screen for code.
 
 **Projects.** A project is a folder plus a few instructions and files that every AI gets with every message, like "we use pnpm, tests are in Vitest". It works like a CLAUDE.md that ChatGPT and Gemini also read.
 

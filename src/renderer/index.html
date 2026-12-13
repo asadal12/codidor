@@ -21,14 +21,15 @@
     </nav>
   </div>
   <button id="paletteBtn" title="Search files and commands (Ctrl+P)"><span data-icon="search"></span><span id="paletteLabel">Search files and commands</span><kbd>Ctrl P</kbd></button>
-  <div class="tb-right"></div>
+  <div class="tb-right"><button id="tbChat" class="tb-chat" title="Show or hide the chat (Ctrl+Alt+B)" aria-pressed="true"><span data-icon="panelRight"></span><span>Chat</span></button></div>
 </header>
 
 <div id="app">
   <nav id="activity" aria-label="Views">
     <button data-view="projects" class="act" title="Projects"><span data-icon="project"></span></button>
     <button data-view="explorer" class="act active" title="Files (Ctrl+Shift+E)"><span data-icon="files"></span></button>
-    <button data-view="chats" class="act" title="Chat history"><span data-icon="history"></span></button>
+    <button data-view="search" class="act" title="Search in project (Ctrl+Shift+F)"><span data-icon="search"></span></button>
+    <button data-view="chats" class="act" title="Chats and chat search (Ctrl+Shift+H)"><span data-icon="history"></span></button>
     <button data-view="agents" class="act" title="Agents (Ctrl+Shift+A)"><span data-icon="agents"></span></button>
     <button data-view="usage" class="act" title="Usage (Ctrl+Shift+U)"><span data-icon="gauge"></span></button>
     <button data-view="accounts" class="act" title="AI accounts"><span data-icon="plug"></span><i id="accBadge" class="badge-dot hidden"></i></button>
@@ -58,8 +59,29 @@
         <div id="recentSide"></div>
       </div>
     </section>
+    <section id="view-search" class="view hidden">
+      <header class="vhead"><span>Search</span><div class="spacer"></div>
+        <button class="tbtn" id="btnFindCollapse" title="Collapse all"><span data-icon="collapse"></span></button>
+        <button class="tbtn" id="btnFindRefresh" title="Search again"><span data-icon="refresh"></span></button></header>
+      <div class="find-form">
+        <div class="find-q">
+          <input id="findQ" placeholder="Search in project" spellcheck="false" aria-label="Search in project">
+          <button class="fopt" data-opt="caseSensitive" title="Match case (Alt+C)" aria-pressed="false">Aa</button>
+          <button class="fopt" data-opt="wholeWord" title="Whole word (Alt+W)" aria-pressed="false"><u>ab</u></button>
+          <button class="fopt" data-opt="regex" title="Regular expression (Alt+R)" aria-pressed="false">.*</button>
+        </div>
+        <button class="find-more" id="findMoreBtn" aria-expanded="false">Filter files</button>
+        <div id="findMore" class="hidden">
+          <input id="findInclude" placeholder="Only these files, e.g. *.ts, src/" spellcheck="false" aria-label="Files to include">
+          <input id="findExclude" placeholder="Skip these files, e.g. *.test.ts" spellcheck="false" aria-label="Files to exclude">
+        </div>
+      </div>
+      <div id="findInfo" class="find-info" aria-live="polite"></div>
+      <div id="findResults"></div>
+    </section>
     <section id="view-chats" class="view hidden">
       <header class="vhead"><span>Chats</span><div class="spacer"></div><button class="tbtn" id="btnNewChatSide" title="New chat"><span data-icon="plus"></span></button></header>
+      <div class="find-form"><div class="find-q"><input id="chatSearch" placeholder="Search all chats" spellcheck="false" aria-label="Search all chats"><button class="fopt clear hidden" id="chatSearchClear" title="Clear">×</button></div></div>
       <label class="row small pad-x"><input type="checkbox" id="chatsAll"> Show chats from all folders</label>
       <div id="chatList"></div>
     </section>
@@ -141,8 +163,17 @@
       <input id="chatTitle" value="New chat" spellcheck="false" aria-label="Chat title">
       <button class="tbtn" id="btnHistory" title="Chat history"><span data-icon="history"></span></button>
       <button class="tbtn" id="btnCompact" title="Compact: summarize older messages to save context"><span data-icon="compress"></span></button>
+      <button class="tbtn" id="btnChatFind" title="Find in this chat (Ctrl+F)"><span data-icon="search"></span></button>
       <button class="tbtn" id="btnNewChat" title="New chat"><span data-icon="plus"></span></button>
+      <button class="tbtn" id="btnHideChat" title="Hide the chat (Ctrl+Alt+B)"><span data-icon="panelRight"></span></button>
     </header>
+    <div id="chatFind" class="chat-find hidden">
+      <input id="cfQ" placeholder="Find in this chat" spellcheck="false" aria-label="Find in this chat">
+      <span id="cfCount" class="muted"></span>
+      <button class="tbtn" id="cfPrev" title="Previous (Shift+Enter)"><span data-icon="arrowUp"></span></button>
+      <button class="tbtn" id="cfNext" title="Next (Enter)"><span data-icon="arrowDown"></span></button>
+      <button class="tbtn" id="cfClose" title="Close (Esc)"><span data-icon="x"></span></button>
+    </div>
     <div id="messages">
       <div id="chatEmpty" class="chat-empty">
         <h3>What should we build?</h3>
@@ -201,6 +232,7 @@
 <script src="explorer.js"></script>
 <script src="editor.js"></script>
 <script src="chat.js"></script>
+<script src="search.js"></script>
 <script src="accounts.js"></script>
 <script src="agents.js"></script>
 <script src="usage.js"></script>

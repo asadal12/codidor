@@ -63,6 +63,56 @@ const Chat = (() => {
     }
   }
 
+  // ---------- find inside the open chat (Ctrl+F) ----------
+  const Find = (() => {
+    let ranges = [], cur = -1;
+    const supported = typeof Highlight !== 'undefined' && CSS.highlights;
+    function collect(text) {
+      ranges = []; cur = -1;
+      if (!text) return;
+      const low = text.toLowerCase();
+      const walker = document.createTreeWalker($('#messages'), NodeFilter.SHOW_TEXT, { acceptNode: n => {
+        const p = n.parentElement;
+        if (!p || p.closest('#chatEmpty')) return NodeFilter.FILTER_REJECT;
+        const d = p.closest('details'); if (d && !d.open && !p.closest('summary')) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      } });
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const v = n.nodeValue.toLowerCase(); let i = v.indexOf(low);
+        while (i >= 0) { const r = new Range(); r.setStart(n, i); r.setEnd(n, i + text.length); ranges.push(r); i = v.indexOf(low, i + text.length); }
+      }
+    }
+    function paint() {
+      if (!supported) return;
+      CSS.highlights.set('chat-find', new Highlight(...ranges));
+      if (cur >= 0 && ranges[cur]) CSS.highlights.set('chat-find-now', new Highlight(ranges[cur])); else CSS.highlights.delete('chat-find-now');
+      $('#cfCount').textContent = $('#cfQ').value ? (ranges.length ? `${cur + 1} of ${ranges.length}` : 'No results') : '';
+    }
+    function go(step) {
+      if (!ranges.length) return paint();
+      cur = (cur + step + ranges.length) % ranges.length; paint();
+      const r = ranges[cur], box = $('#messages'), rb = r.getBoundingClientRect(), bb = box.getBoundingClientRect();
+      if (rb.top < bb.top + 40 || rb.bottom > bb.bottom - 40) box.scrollTop += rb.top - bb.top - bb.height / 2;
+    }
+    /** Search again, e.g. after new messages arrived. Keeps the position near where it was. */
+    function refresh() { if ($('#chatFind').classList.contains('hidden')) return; const keep = cur; collect($('#cfQ').value); cur = Math.min(keep, ranges.length - 1); paint(); }
+    function open(text, near) {
+      toggleChat(true);
+      $('#chatFind').classList.remove('hidden');
+      const q = $('#cfQ');
+      if (text !== undefined) q.value = text.split(/\s+/)[0] || text;
+      collect(q.value);
+      if (near) { const i = ranges.findIndex(r => near.contains(r.startContainer)); cur = i >= 0 ? i - 1 : -1; }
+      go(1); q.focus(); q.select();
+    }
+    function close() { $('#chatFind').classList.add('hidden'); ranges = []; cur = -1; if (supported) { CSS.highlights.delete('chat-find'); CSS.highlights.delete('chat-find-now'); } $('#cfCount').textContent = ''; }
+    $('#cfQ').addEventListener('input', () => { collect($('#cfQ').value); go(1); });
+    $('#cfQ').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey ? -1 : 1); } if (e.key === 'Escape') { e.stopPropagation(); close(); $('#input').focus(); } });
+    $('#cfNext').onclick = () => go(1); $('#cfPrev').onclick = () => go(-1); $('#cfClose').onclick = close;
+    $('#btnChatFind').onclick = () => $('#chatFind').classList.contains('hidden') ? open() : close();
+    return { open, close, refresh };
+  })();
+
   // ---------- live status: what the AI is doing right now ----------
   let run = null, runTimer = 0;
   const clock = ms => { const t = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s2 = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s2).padStart(2, '0'); };
@@ -186,9 +236,10 @@ const Chat = (() => {
     const lastU = msgs.map(m => m.role).lastIndexOf('user');
     const nodes = [];
     msgs.forEach((m, i) => {
-      const n = msgNode(m, i === lastA && lastA > lastU); nodes.push(n); box.append(n);
+      const n = msgNode(m, i === lastA && lastA > lastU); n.dataset.id = m.id; nodes.push(n); box.append(n);
       if (session.summary && session.summary.afterId === m.id) box.append(el('div', { class: 'notice' }, el('span', { title: session.summary.text }, `Everything above is sent to the AIs as a summary written by ${session.summary.by}.`)));
     });
+    if (typeof Find !== 'undefined') setTimeout(() => Find.refresh(), 0);
     // Relay line: each stretch takes the color of the AI that answered it.
     const colorAt = i => { for (let j = i; j < msgs.length; j++) { const m = msgs[j]; if (m.role === 'assistant' && !m.error) return colorOf(m.providerId); if (m.role === 'assistant' && m.error) return 'var(--danger)'; } return colorOf($('#provider').value); };
     msgs.forEach((m, i) => {
@@ -447,7 +498,42 @@ const Chat = (() => {
   $('#agent').onchange = e => { if (e.target.value) applyAgent(e.target.value); renderChips(); };
 
   // ---------- chat list ----------
+  // ---------- search across chats ----------
+  let listTimer = 0;
+  const hl = (text, words) => {
+    const frag = document.createDocumentFragment();
+    if (!words.length) { frag.append(text); return frag; }
+    const re = new RegExp('(' + words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+    let i = 0; for (const m of text.matchAll(re)) { frag.append(text.slice(i, m.index), el('mark', {}, m[0])); i = m.index + m[0].length; }
+    frag.append(text.slice(i)); return frag;
+  };
+  async function renderSearch(query) {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const res = await C.chats.search(query);
+    if ($('#chatSearch').value.trim() !== query) return; // the user kept typing
+    const box = $('#chatList'); box.innerHTML = '';
+    box.append(el('p', { class: 'find-info' }, res.length ? `${res.length} chat${res.length === 1 ? '' : 's'} found in all folders` : 'No chat contains that. Try fewer or other words.'));
+    for (const r of res) {
+      const item = el('div', { class: 'csr' },
+        el('div', { class: 'citem' + (session && session.id === r.id ? ' active' : ''), onclick: () => openChat(r.id), title: r.folder || 'No folder' },
+          el('i', { style: `background:${colorOf(r.providerId)}` }),
+          el('div', { class: 'ct' }, el('div', {}, hl(r.title, words)), el('small', { class: 'muted' }, (r.folder ? App.base(r.folder) + ' · ' : '') + new Date(r.updatedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) + (r.count ? ` · ${r.count} match${r.count === 1 ? '' : 'es'}` : '')))));
+      for (const h of r.hits) item.append(el('div', { class: 'csr-hit', tabindex: '0', onclick: () => openChat(r.id, h.msgId, query), onkeydown: e => { if (e.key === 'Enter') openChat(r.id, h.msgId, query); } },
+        el('b', { style: h.role === 'user' ? '' : `color:${colorOf(h.providerId)}` }, h.who), ' ', hl(h.snippet, words)));
+      box.append(item);
+    }
+  }
+  $('#chatSearch').addEventListener('input', () => {
+    $('#chatSearchClear').classList.toggle('hidden', !$('#chatSearch').value);
+    clearTimeout(listTimer); listTimer = setTimeout(renderList, 220);
+  });
+  $('#chatSearch').addEventListener('keydown', e => { if (e.key === 'Escape' && $('#chatSearch').value) { e.stopPropagation(); $('#chatSearch').value = ''; $('#chatSearchClear').classList.add('hidden'); renderList(); } });
+  $('#chatSearchClear').onclick = () => { $('#chatSearch').value = ''; $('#chatSearchClear').classList.add('hidden'); renderList(); $('#chatSearch').focus(); };
+
   async function renderList() {
+    const query = $('#chatSearch').value.trim();
+    $('#chatsAll').closest('label').classList.toggle('hidden', !!query);
+    if (query) return renderSearch(query);
     const all = $('#chatsAll').checked;
     const list = await C.chats.list(all ? undefined : (App.folder || null));
     const box = $('#chatList'); box.innerHTML = '';
@@ -461,9 +547,16 @@ const Chat = (() => {
   }
 
   // ---------- actions ----------
-  async function openChat(id) {
+  async function openChat(id, msgId, findText) {
     const s = await C.chats.get(id); if (!s) return;
-    session = s; renderProviders(); render(); renderList(); updateStatusAI();
+    const same = session && session.id === id;
+    session = s; renderProviders(); render(); if (!same || !$('#chatSearch').value.trim()) renderList(); updateStatusAI();
+    if (msgId) {
+      toggleChat(true);
+      const n = $('#messages').querySelector(`[data-id="${msgId}"]`);
+      if (n) { n.querySelectorAll('details').forEach(d => { d.open = true; }); n.scrollIntoView({ block: 'center' }); n.classList.remove('flash'); void n.offsetWidth; n.classList.add('flash'); }
+      if (findText) Find.open(findText, n);
+    }
     App.state.lastChat = Object.assign({}, App.state.lastChat, { [App.folder || '_']: id }); C.state.set({ lastChat: App.state.lastChat });
   }
   async function newChat() {
@@ -584,5 +677,5 @@ const Chat = (() => {
   $('#chatTitle').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
   setInterval(() => { if (Object.keys(App.cooldowns).length && !busy) renderProviders(); }, 60000);
 
-  return { colorize, renderChips, aiPopover, render, renderProviders, renderList, openForFolder, newChat, mention, focusWithSelection, updateAttach, updateStatusAI, reloadAgents, useAgent, clearModels: () => { App.models = {}; } };
+  return { find: (t) => Find.open(t), colorize, renderChips, aiPopover, render, renderProviders, renderList, openForFolder, newChat, mention, focusWithSelection, updateAttach, updateStatusAI, reloadAgents, useAgent, clearModels: () => { App.models = {}; } };
 })();

@@ -6,7 +6,7 @@ const on = (ch) => (cb) => { const h = (_e, p) => cb(p); ipcRenderer.on(ch, h); 
 
 contextBridge.exposeInMainWorld('codi', {
   fs: {
-    list: inv('fs:list'), read: inv('fs:read'), readText: inv('fs:readText'), walk: inv('fs:walk'), write: inv('fs:write'), create: inv('fs:create'),
+    list: inv('fs:list'), read: inv('fs:read'), readText: inv('fs:readText'), walk: inv('fs:walk'), search: inv('fs:search'), write: inv('fs:write'), create: inv('fs:create'),
     rename: inv('fs:rename'), trash: inv('fs:trash'), reveal: inv('fs:reveal'), stat: inv('fs:stat'), watch: inv('fs:watch'),
     onChanged: on('fs:changed')
   },
@@ -22,7 +22,7 @@ contextBridge.exposeInMainWorld('codi', {
     state: inv('ai:state'), saveConfig: inv('ai:saveConfig'), resetConfig: inv('ai:resetConfig'), clearCooldowns: inv('ai:clearCooldowns'),
     send: inv('ai:send'), models: inv('ai:models'), cancel: inv('ai:cancel'), compact: inv('ai:compact'), test: inv('ai:test'), onEvent: on('ai:event')
   },
-  chats: { list: inv('chats:list'), get: inv('chats:get'), create: inv('chats:create'), patch: inv('chats:patch'), remove: inv('chats:delete') },
+  chats: { list: inv('chats:list'), get: inv('chats:get'), create: inv('chats:create'), patch: inv('chats:patch'), remove: inv('chats:delete'), search: inv('chats:search') },
   state: { get: inv('state:get'), set: inv('state:set') },
   acc: { info: inv('acc:info'), status: inv('acc:status'), statusOne: inv('acc:statusOne'), steps: inv('acc:steps'),
     connect: inv('acc:connect'), update: inv('acc:update'), cancel: inv('acc:cancel'), input: (id, t) => ipcRenderer.send('acc:input', id, t), onEvent: on('acc:event') },

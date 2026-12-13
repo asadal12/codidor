@@ -140,6 +140,9 @@ ipcMain.handle('fs:walk', async (_e, root) => {
   await walk(root, 0);
   return out;
 });
+const search = require('./core/search');
+ipcMain.handle('fs:search', (_e, root, query, opts) => search.searchFiles(root, query, opts || {}));
+ipcMain.handle('chats:search', (_e, query, folder) => search.searchChats(store, query, folder === undefined ? undefined : folder || null));
 ipcMain.handle('fs:stat', async (_e, p) => { try { const s = await fs.promises.stat(p); return { mtime: s.mtimeMs, dir: s.isDirectory() }; } catch (_) { return null; } });
 
 let watcher = null, watchTimer = null, changed = new Set();

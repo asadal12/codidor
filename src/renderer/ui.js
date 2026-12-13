@@ -103,10 +103,13 @@ function toggleChat(force) {
   const hide = force === undefined ? !document.body.classList.contains('chat-hidden') : !force;
   document.body.classList.toggle('chat-hidden', hide);
   $('#actChat').classList.toggle('active', !hide);
+  const tb = $('#tbChat'); if (tb) { tb.setAttribute('aria-pressed', String(!hide)); tb.classList.toggle('on', !hide); tb.title = hide ? 'Show the chat (Ctrl+Alt+B)' : 'Hide the chat (Ctrl+Alt+B)'; }
   if (!hide) $('#input').focus();
   Editor.layout(); saveLayout();
 }
 $('#actChat').onclick = () => toggleChat();
+$('#tbChat').onclick = () => toggleChat();
+$('#btnHideChat').onclick = () => toggleChat(false);
 
 // Drag-to-resize for the sidebar, chat panel and terminal panel.
 $$('[data-resize]').forEach(h => h.addEventListener('mousedown', e => {
@@ -137,6 +140,7 @@ function restoreLayout() {
   if (l.chat) $('#chat').style.width = l.chat;
   if (l.panel) $('#panel').style.height = l.panel;
   if (l.chatHidden) document.body.classList.add('chat-hidden'); else $('#actChat').classList.add('active');
+  { const hid = !!l.chatHidden, tb = $('#tbChat'); tb.setAttribute('aria-pressed', String(!hid)); tb.classList.toggle('on', !hid); tb.title = hid ? 'Show the chat (Ctrl+Alt+B)' : 'Hide the chat (Ctrl+Alt+B)'; }
 }
 
 // Links in AI answers open in the real browser.

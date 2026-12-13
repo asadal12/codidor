@@ -36,7 +36,10 @@ const Kit = (() => {
       { id: 'agents', t: 'Show agents', k: 'Ctrl Shift A', i: 'agents', run: side('agents') },
       { id: 'usage', t: 'Show usage', k: 'Ctrl Shift U', i: 'gauge', run: side('usage') },
       { id: 'accounts', t: 'Connect or update AIs', i: 'plug', run: side('accounts') },
-      { id: 'chat', t: 'Show or hide AI chat', k: 'Ctrl L', i: 'spark', run: () => toggleChat() },
+      { id: 'chat', t: 'Show or hide the chat', k: 'Ctrl Alt B', i: 'panelRight', run: () => toggleChat() },
+      { id: 'search', t: 'Search in project', k: 'Ctrl Shift F', i: 'search', run: () => Search.show(Editor.selection()) },
+      { id: 'chatsearch', t: 'Search chats', k: 'Ctrl Shift H', i: 'history', run: () => { document.body.classList.remove('side-hidden'); setView('chats'); $('#chatSearch').focus(); $('#chatSearch').select(); } },
+      { id: 'chatfind', t: 'Find in this chat', k: 'Ctrl F', i: 'search', run: () => Chat.find() },
       { id: 'term', t: 'Show or hide terminal', k: 'Ctrl J', i: 'terminal', run: () => Term.toggle() },
       { id: 'newterm', t: 'New terminal', i: 'terminal', run: () => Term.create() },
       { id: 'newchat', t: 'New chat', i: 'plus', run: () => Chat.newChat() },
@@ -137,7 +140,7 @@ const Kit = (() => {
   // ---------- title-bar menus ----------
   const MENUS = {
     file: ['newproject', 'editproject', 'open', 'newfile', '-', 'save', 'saveall', 'close', '-', 'files', '-', 'settings', '-', { t: 'Quit', run: () => C.win.action('quit') }],
-    view: ['side', 'explorer', 'chats', 'agents', 'usage', '-', 'chat', 'term', '-', 'theme-system', 'theme-dark', 'theme-light', '-', 'zoomin', 'zoomout', 'zoomreset', 'full'],
+    view: ['side', 'explorer', 'search', 'chats', 'agents', 'usage', '-', 'chat', 'term', 'chatfind', 'chatsearch', '-', 'theme-system', 'theme-dark', 'theme-light', '-', 'zoomin', 'zoomout', 'zoomreset', 'full'],
     ai: ['pickai', 'newchat', 'compact', '-', 'mode-ask', 'mode-edit', 'mode-full', 'auto', '-', 'newagent', 'agentdoc', '-', 'accounts', 'usage'],
     help: ['help', { t: 'All commands…', k: 'Ctrl Shift P', run: () => open('>') }, '-', 'data', 'devtools', 'reload']
   };
@@ -159,7 +162,9 @@ const Kit = (() => {
     'ctrl+p': () => open(''), 'ctrl+shift+p': () => open('>'), 'f1': () => open('>'),
     'ctrl+o': () => run('open'), 'ctrl+n': () => run('newfile'), 'ctrl+alt+s': () => run('saveall'), 'ctrl+w': () => run('close'),
     'ctrl+b': () => run('side'), 'ctrl+shift+e': () => run('explorer'), 'ctrl+shift+a': () => run('agents'), 'ctrl+shift+u': () => run('usage'),
-    'ctrl+l': () => { toggleChat(true); Chat.focusWithSelection(); }, 'ctrl+j': () => run('term'), 'ctrl+`': () => run('term'),
+    'ctrl+l': () => { toggleChat(true); Chat.focusWithSelection(); },
+    'ctrl+alt+b': () => toggleChat(), 'ctrl+shift+f': () => Search.show(Editor.selection()), 'ctrl+shift+h': () => run('chatsearch'),
+    'ctrl+f': e => { if (document.activeElement && document.activeElement.closest('#chat')) { Chat.find(); return true; } return false; }, 'ctrl+j': () => run('term'), 'ctrl+`': () => run('term'),
     'ctrl+,': () => run('settings'), 'ctrl+shift+i': () => run('devtools'), 'ctrl+shift+r': () => run('reload'), 'f11': () => run('full'),
     'ctrl+=': () => run('zoomin'), 'ctrl++': () => run('zoomin'), 'ctrl+-': () => run('zoomout'), 'ctrl+0': () => run('zoomreset')
   };
@@ -167,7 +172,8 @@ const Kit = (() => {
     if (e.key === 'Escape') { closePopover(); if (!$('#palette').classList.contains('hidden')) close(); }
     const k = [(e.ctrlKey || e.metaKey) && 'ctrl', e.altKey && 'alt', e.shiftKey && 'shift', e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase()].filter(Boolean).join('+');
     const f = KEYS[k];
-    if (f && $('#modal').classList.contains('hidden')) { e.preventDefault(); e.stopPropagation(); f(); }
+    // A handler that returns false lets the key through (e.g. Ctrl+F stays the editor's own find).
+    if (f && $('#modal').classList.contains('hidden')) { if (f(e) === false) return; e.preventDefault(); e.stopPropagation(); }
   }, true);
 
   // ---------- theme ----------

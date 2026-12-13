@@ -113,6 +113,7 @@ const Explorer = (() => {
     await render();
     Welcome.render();
     await Projects.onFolderOpened();
+    Search.folderChanged();
     await Chat.openForFolder();
   }
   C.fs.onChanged(paths => { onChanged(paths); Editor.externalChange(paths); });
@@ -120,5 +121,5 @@ const Explorer = (() => {
   $('#btnNewFolder').onclick = () => newItem(true);
   $('#btnRefresh').onclick = () => { cache.clear(); render(); };
   $('#btnOpenFolder').onclick = $('#btnOpenFolder2').onclick = () => openFolder();
-  return { render, openFolder, newItem, reveal: p => { selected = p; let d = App.dirname(p); while (d && d.length > (App.folder || '').length) { expanded.add(d); d = App.dirname(d); } render(); } };
+  return { glyph: name => icon(name, false), render, openFolder, newItem, reveal: p => { selected = p; let d = App.dirname(p); while (d && d.length > (App.folder || '').length) { expanded.add(d); d = App.dirname(d); } render(); } };
 })();

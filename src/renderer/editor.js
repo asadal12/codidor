@@ -52,7 +52,7 @@ const Editor = (() => {
     if (t.viewState) ed.restoreViewState(t.viewState);
     ed.focus(); renderTabs(); Explorer.render(); Chat.updateAttach();
   }
-  function open(p, line) {
+  function open(p, line, col, len) {
     ready(async () => {
       let t = tabOf(p);
       if (!t) {
@@ -67,7 +67,8 @@ const Editor = (() => {
       }
       activate(t);
       App.state.recentFiles = [p, ...(App.state.recentFiles || []).filter(x => x !== p)].slice(0, 30); C.state.set({ recentFiles: App.state.recentFiles });
-      if (line) { ed.revealLineInCenter(line); ed.setPosition({ lineNumber: line, column: 1 }); }
+      if (line && col) { const r = { startLineNumber: line, startColumn: col, endLineNumber: line, endColumn: col + (len || 0) }; ed.setSelection(r); ed.revealRangeInCenter(r); ed.focus(); }
+      else if (line) { ed.revealLineInCenter(line); ed.setPosition({ lineNumber: line, column: 1 }); }
     });
   }
   async function save(t = active) {
