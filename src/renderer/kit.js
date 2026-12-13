@@ -39,6 +39,8 @@ const Kit = (() => {
       { id: 'chat', t: 'Show or hide the chat', k: 'Ctrl Alt B', i: 'panelRight', run: () => toggleChat() },
       { id: 'search', t: 'Search in project', k: 'Ctrl Shift F', i: 'search', run: () => Search.show(Editor.selection()) },
       { id: 'chatsearch', t: 'Search chats', k: 'Ctrl Shift H', i: 'history', run: () => { document.body.classList.remove('side-hidden'); setView('chats'); $('#chatSearch').focus(); $('#chatSearch').select(); } },
+      { id: 'plugins', t: 'Plugins', k: 'Ctrl Shift X', i: 'puzzle', run: () => Plugins.show('plugins') },
+      { id: 'mcp', t: 'MCP servers', i: 'puzzle', run: () => Plugins.show('mcp') },
       { id: 'chatfind', t: 'Find in this chat', k: 'Ctrl F', i: 'search', run: () => Chat.find() },
       { id: 'term', t: 'Show or hide terminal', k: 'Ctrl J', i: 'terminal', run: () => Term.toggle() },
       { id: 'newterm', t: 'New terminal', i: 'terminal', run: () => Term.create() },
@@ -140,7 +142,7 @@ const Kit = (() => {
   // ---------- title-bar menus ----------
   const MENUS = {
     file: ['newproject', 'editproject', 'open', 'newfile', '-', 'save', 'saveall', 'close', '-', 'files', '-', 'settings', '-', { t: 'Quit', run: () => C.win.action('quit') }],
-    view: ['side', 'explorer', 'search', 'chats', 'agents', 'usage', '-', 'chat', 'term', 'chatfind', 'chatsearch', '-', 'theme-system', 'theme-dark', 'theme-light', '-', 'zoomin', 'zoomout', 'zoomreset', 'full'],
+    view: ['side', 'explorer', 'search', 'chats', 'agents', 'plugins', 'mcp', 'usage', '-', 'chat', 'term', 'chatfind', 'chatsearch', '-', 'theme-system', 'theme-dark', 'theme-light', '-', 'zoomin', 'zoomout', 'zoomreset', 'full'],
     ai: ['pickai', 'newchat', 'compact', '-', 'mode-ask', 'mode-edit', 'mode-full', 'auto', '-', 'newagent', 'agentdoc', '-', 'accounts', 'usage'],
     help: ['help', { t: 'All commands…', k: 'Ctrl Shift P', run: () => open('>') }, '-', 'data', 'devtools', 'reload']
   };
@@ -163,7 +165,7 @@ const Kit = (() => {
     'ctrl+o': () => run('open'), 'ctrl+n': () => run('newfile'), 'ctrl+alt+s': () => run('saveall'), 'ctrl+w': () => run('close'),
     'ctrl+b': () => run('side'), 'ctrl+shift+e': () => run('explorer'), 'ctrl+shift+a': () => run('agents'), 'ctrl+shift+u': () => run('usage'),
     'ctrl+l': () => { toggleChat(true); Chat.focusWithSelection(); },
-    'ctrl+alt+b': () => toggleChat(), 'ctrl+shift+f': () => Search.show(Editor.selection()), 'ctrl+shift+h': () => run('chatsearch'),
+    'ctrl+alt+b': () => toggleChat(), 'ctrl+shift+f': () => Search.show(Editor.selection()), 'ctrl+shift+h': () => run('chatsearch'), 'ctrl+shift+x': () => run('plugins'),
     'ctrl+f': e => { if (document.activeElement && document.activeElement.closest('#chat')) { Chat.find(); return true; } return false; }, 'ctrl+j': () => run('term'), 'ctrl+`': () => run('term'),
     'ctrl+,': () => run('settings'), 'ctrl+shift+i': () => run('devtools'), 'ctrl+shift+r': () => run('reload'), 'f11': () => run('full'),
     'ctrl+=': () => run('zoomin'), 'ctrl++': () => run('zoomin'), 'ctrl+-': () => run('zoomout'), 'ctrl+0': () => run('zoomreset')

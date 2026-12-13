@@ -198,7 +198,7 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
     const streamKind = p.stream === 'claude' || p.stream === 'codex' ? p.stream : null;
     const extraFlags = [...fill(p.modelArgs, 'model', model), ...fill(p.effortArgs, 'effort', effort),
       ...(streamKind === 'claude' ? ['--output-format', 'stream-json', '--verbose'] : streamKind === 'codex' ? ['--json'] : []),
-      ...fill(p.resumeArgs, 'sid', resume)];
+      ...(ctx.toolArgs || []), ...fill(p.resumeArgs, 'sid', resume)];
     const agyBefore = p.sessionFrom === 'agy-cache' ? agyConversation(cwd) : null;
     const args = [];
     let placed = false;

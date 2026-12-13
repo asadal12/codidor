@@ -273,6 +273,31 @@ ipcMain.handle('dialog:openFiles', async (_e, defaultPath) => {
 ipcMain.handle('usage:get', () => usage.get(store.loadConfig()));
 
 // ---------- agents ----------
+// ---------- MCP servers and plugins ----------
+const mcp = require('./core/mcp');
+const plugins = require('./core/plugins');
+const syncAgy = folder => { try { return mcp.agySync(folder || null, plugins.mcpServers()); } catch (e) { return [e.message]; } };
+ipcMain.handle('mcp:list', (_e, folder) => mcp.list(folder || null, plugins.mcpServers()));
+ipcMain.handle('mcp:save', (_e, x) => { mcp.upsert(x); return syncAgy(x.folder); });
+ipcMain.handle('mcp:remove', (_e, x) => { mcp.remove(x); return syncAgy(x.folder); });
+ipcMain.handle('mcp:meta', (_e, key, patch, folder) => { mcp.setMeta(key, patch); return syncAgy(folder); });
+ipcMain.handle('mcp:test', (_e, server, folder) => mcp.test(server, { folder: folder || null, env: plat.childEnv({}) }));
+ipcMain.handle('mcp:parse', (_e, text) => mcp.parsePasted(text));
+ipcMain.handle('mcp:scan', () => mcp.scanExisting());
+ipcMain.handle('mcp:import', (_e, items, folder) => { mcp.importExisting(items); return syncAgy(folder); });
+const pluginsChanged = folder => { syncAgy(folder); send('plugins:changed'); };
+ipcMain.handle('plugins:state', () => ({ marketplaces: plugins.marketplaces(), installed: plugins.installed(), suggested: plugins.SUGGESTED }));
+ipcMain.handle('plugins:catalog', () => plugins.catalog());
+ipcMain.handle('plugins:addMarketplace', async (_e, input) => plugins.addMarketplace(input));
+ipcMain.handle('plugins:updateMarketplace', async (_e, name) => plugins.updateMarketplace(name));
+ipcMain.handle('plugins:removeMarketplace', (_e, name, folder) => { plugins.removeMarketplace(name); pluginsChanged(folder); return true; });
+ipcMain.handle('plugins:install', async (_e, id, folder) => { const r = await plugins.install(id); pluginsChanged(folder); return r; });
+ipcMain.handle('plugins:update', async (_e, id, folder) => { await plugins.update(id); pluginsChanged(folder); return true; });
+ipcMain.handle('plugins:uninstall', (_e, id, folder) => { plugins.uninstall(id); pluginsChanged(folder); return true; });
+ipcMain.handle('plugins:enable', (_e, id, on, folder) => { plugins.setEnabled(id, on); pluginsChanged(folder); return true; });
+ipcMain.handle('plugins:addLocal', (_e, dir, folder) => { const r = plugins.addLocal(dir); pluginsChanged(folder); return r; });
+ipcMain.handle('plugins:commands', (_e, folder) => plugins.commands(folder || null).map(c => ({ name: c.name, alias: c.alias, description: c.description, argumentHint: c.argumentHint, source: c.source, plugin: c.plugin })));
+
 ipcMain.handle('agents:list', (_e, folder) => agents.list(folder || null));
 ipcMain.handle('agents:save', (_e, a, folder) => agents.save(a, folder || null));
 ipcMain.handle('agents:remove', (_e, id, folder) => agents.remove(id, folder || null));
@@ -312,6 +337,9 @@ app.whenReady().then(async () => {
   agents.init(store.dataDir());
   usage.init(store.dataDir());
   projects.init(store.dataDir());
+  mcp.init(store.dataDir());
+  plugins.init(store.dataDir(), plat);
+  agents.setExternal(() => plugins.agents());
   try { let t = null; fs.watch(agents.globalDir(), () => { clearTimeout(t); t = setTimeout(() => send('agents:changed'), 300); }); } catch (_) {}
   await plat.refreshPath();
   protocol.handle('codidor', req => {

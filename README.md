@@ -8,7 +8,7 @@ Codidor fixes that for me. It's a small code editor for Windows where all three 
 
 ## Download
 
-Get `Codidor-Setup-0.8.0.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
+Get `Codidor-Setup-0.9.0.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
 
 The installer isn't code-signed yet, so Windows will probably show "Windows protected your PC". Click **More info** and then **Run anyway**.
 
@@ -57,6 +57,15 @@ You can see every file it reads or edits and every command it runs while it work
 **Agents.** Save roles like Code Reviewer or Test Writer, each with its own instructions, AI and model. You can also pick a few of them as a team: they work at the same time on different AIs, then read each other's notes and can answer, correct or ask each other something (with @Name) for a few rounds. When nobody has anything to add, the lead puts it all together. Agents are plain `.md` files in `.codidor/agents/`, so you can commit them with your code. You can import existing Claude Code agents or any Markdown file.
 
 ![Agents and a team of two](docs/screenshots/agents.png)
+
+**Plugins and MCP servers.** Codidor uses Claude Code's plugin format, so you can add marketplaces like `anthropics/claude-plugins-official` and install plugins with one click. What makes it different: they work for every AI, not only Claude.
+
+- Plugin commands become `/commands` in the chat. Type `/` to see them. Codidor turns them into the prompt, so ChatGPT and Gemini can run them too. Your own `.claude/commands` work as well.
+- Skills are offered to every AI. When a task matches, the AI reads the skill's instructions first.
+- Agents from plugins show up in the Agents view.
+- Claude gets the plugin natively, so hooks work there too (hooks are Claude-only).
+
+MCP servers are set up once and shared. Add one (or paste the JSON block from its README), pick which AIs may use it, and click Test to see its tools. Servers you already set up in Claude Code or Codex can be shared with the other AIs in one click. For Gemini, Codidor keeps its servers in Antigravity's MCP config and never touches your own entries.
 
 **Usage.** It shows how much of each plan you've used, when the limits reset, and which AI did how much work over the last two weeks.
 

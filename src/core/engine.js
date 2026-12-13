@@ -4,6 +4,8 @@ const path = require('path');
 const fs = require('fs');
 const store = require('./store');
 const crypto = require('crypto');
+const mcp = require('./mcp');
+const plugins = require('./plugins');
 const { runProvider, buildContext, buildDelta, systemText, usable, ProviderError } = require('./providers');
 const models = require('./models');
 const agents = require('./agents');
@@ -20,6 +22,7 @@ async function runOne(p, ctx, opts, emit) {
       if (r && typeof r === 'object') return { text: r.text, model: r.model || model, effort, usage: r.usage, thoughts: r.thoughts, sid: r.sid };
       return { text: r, model, effort };
     } catch (e) {
+      if (e.kind === 'badflag' && ctx.toolArgs && ctx.toolArgs.length && /plugin-dir|mcp-config|allowedTools|add-dir|mcp_servers/i.test(e.message)) { emit && emit({ type: 'info', text: `${p.name} is too old for plugins and MCP servers from Codidor. Update it in AI accounts. Answering without them.` }); ctx = Object.assign({}, ctx, { toolArgs: [] }); continue; }
       if (e.kind === 'badflag' && effort) { emit && emit({ type: 'info', text: `${p.name} doesn't accept effort "${effort}", using its default effort.` }); effort = ''; continue; }
       if (e.kind === 'model' && p.type === 'cli' && p.models === 'claude' && model !== 'claude-sonnet-5-5') { emit && emit({ type: 'info', text: `Claude rejected "${model}", trying Sonnet 5.5.` }); model = 'claude-sonnet-5-5'; continue; }
       if (e.kind === 'model' && p.type === 'cli' && p.models === 'claude') e.message += ' Your Claude Code is probably outdated: open AI accounts and click "Update".';
@@ -50,6 +53,39 @@ function pickNext(cfg, tried) {
   return null;
 }
 
+let extReady = false;
+function ext() { if (!extReady) { mcp.init(store.dataDir()); plugins.init(store.dataDir(), require('./platform')); extReady = true; } }
+const isClaudeCode = p => p.type === 'cli' && (p.stream === 'claude' || p.models === 'claude');
+const isCodex = p => p.type === 'cli' && (p.stream === 'codex' || p.models === 'codex');
+const isAgy = p => p.type === 'cli' && (p.models === 'agy' || p.sessionFrom === 'agy-cache');
+
+/**
+ * What an AI gets on top of the chat: plugins, skills and MCP servers.
+ * Claude Code loads plugins itself (--plugin-dir); the others get the skills listed in the prompt.
+ * Only the command-line AIs can use tools, so API providers get nothing here.
+ */
+function toolsFor(p, folder, mode, scratchDir) {
+  const out = { system: '', args: [], notes: [] };
+  if (p.type !== 'cli') return out;
+  try {
+    ext();
+    const pluginMcp = plugins.mcpServers();
+    if (isClaudeCode(p)) {
+      for (const d of plugins.claudePluginDirs()) out.args.push('--plugin-dir', d);
+      // Plugin servers already come with --plugin-dir.
+      out.args.push(...mcp.claudeArgs(mcp.forAI('claude', folder, pluginMcp).filter(s => s.scope !== 'plugin'), scratchDir, mode));
+      return out;
+    }
+    out.system = plugins.skillsText(folder);
+    if (isCodex(p)) out.args.push(...mcp.codexArgs(mcp.forAI('codex', folder, pluginMcp)));
+    if (isAgy(p)) {
+      out.notes.push(...mcp.agySync(folder, pluginMcp));
+      if (out.system) for (const r of plugins.skillRoots(folder)) out.args.push('--add-dir', r);
+    }
+  } catch (e) { out.notes.push(`Plugins or MCP servers couldn't be loaded: ${e.message}`); }
+  return out;
+}
+
 const hash = x => crypto.createHash('sha1').update(String(x)).digest('hex').slice(0, 16);
 const FRESH_ON = new Set(['error', 'badflag', 'model']);
 
@@ -72,7 +108,7 @@ function newSince(session, lastId) {
  */
 async function runWithFailover(session, startId, { emit, signal, extraUser, ctxOpts, overrides, seen }) {
   const cfg = store.loadConfig();
-  const tried = new Set(); const notices = []; const attempts = []; const freshRetry = new Set();
+  const tried = new Set(); const notices = []; const attempts = []; const freshRetry = new Set(); const noted = new Set();
   let p = providerById(cfg, startId) || pickNext(cfg, tried);
   if (p && cfg.autoSwitch && isCooling(p.id)) {
     tried.add(p.id);
@@ -90,15 +126,21 @@ async function runWithFailover(session, startId, { emit, signal, extraUser, ctxO
     // Everything this AI has produced so far, so a Stop keeps it instead of throwing it away.
     const part = { text: '', thoughts: [], sid: '', model: '' };
     const activity = [];
-    const sys = systemText(p, { folder, extraSystem: ctxOpts.extraSystem });
+    const scratchDir = store.scratch(session.id + (ctxOpts.scratchKey ? '-' + ctxOpts.scratchKey : ''));
+    // Plugins, skills and MCP servers for this AI.
+    const tx = toolsFor(p, folder, ctxOpts.mode || 'ask', scratchDir);
+    for (const n of tx.notes) if (!noted.has(n)) { noted.add(n); emit({ type: 'info', text: n }); }
+    const extraSystem = [ctxOpts.extraSystem, tx.system].filter(Boolean).join('\n\n');
+    const sys = systemText(p, { folder, extraSystem });
     try {
       const saved = seen && seen[key];
-      const fresh = Object.assign({}, ctxOpts, { folder, extraUser: ctxOpts.extraUserFresh !== undefined ? ctxOpts.extraUserFresh : extraUser });
+      const fresh = Object.assign({}, ctxOpts, { folder, extraSystem, extraUser: ctxOpts.extraUserFresh !== undefined ? ctxOpts.extraUserFresh : extraUser });
       if (seen && !freshRetry.has(p.id) && resumable(cfg, p, saved, sys, folder)) {
         const news = ctxOpts.newMessages ? ctxOpts.newMessages(saved) : newSince(session, saved.lastId);
-        if (news) ctx = Object.assign(buildDelta(news, p, Object.assign({}, ctxOpts, { folder, extraUser })), { resume: saved.sid });
+        if (news) ctx = Object.assign(buildDelta(news, p, Object.assign({}, ctxOpts, { folder, extraSystem, extraUser })), { resume: saved.sid });
       }
       if (!ctx) ctx = buildContext(session, p, fresh);
+      ctx.toolArgs = tx.args;
       const full = ctx.resume ? buildContext(session, p, fresh).chars : ctx.chars;
       part.model = await models.resolveModel(p);
       emit({ type: 'model', model: part.model, effort: p.effort || '' });
@@ -112,8 +154,8 @@ async function runWithFailover(session, startId, { emit, signal, extraUser, ctxO
           if (activity.length < 300) activity.push(a); emit({ type: 'activity', ...a });
         },
         signal, mode: ctxOpts.mode || 'ask',
-        cwd: folder || store.scratch(session.id + (ctxOpts.scratchKey ? '-' + ctxOpts.scratchKey : '')),
-        scratchDir: store.scratch(session.id + (ctxOpts.scratchKey ? '-' + ctxOpts.scratchKey : '')),
+        cwd: folder || scratchDir,
+        scratchDir,
         onDelta: d => { got = true; part.text += d; emit({ type: 'delta', text: d }); }
       }, emit);
       delete cooldowns[p.id];
@@ -167,8 +209,13 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
   } else {
     content = String(content || '').trim();
     if (!content) throw new Error('Empty message');
-    session.messages.push({ id: store.newId(), role: 'user', content, at: Date.now(), mode, file: activeFile || undefined, agentId: agentId || undefined, team: team && team.length ? team : undefined });
-    if (session.title === 'New chat') session.title = content.replace(/\s+/g, ' ').slice(0, 60);
+    // "/name args": a command from a plugin or from Claude Code's commands folders. Every AI gets the expanded prompt.
+    let command;
+    if (content.startsWith('/')) {
+      try { ext(); const x = plugins.expand(content, session.folder); if (x) { command = content; content = x.prompt; } } catch (e) { throw new Error(`The command couldn't be read: ${e.message}`); }
+    }
+    session.messages.push({ id: store.newId(), role: 'user', content, command, at: Date.now(), mode, file: activeFile || undefined, agentId: agentId || undefined, team: team && team.length ? team : undefined });
+    if (session.title === 'New chat') session.title = (command || content).replace(/\s+/g, ' ').slice(0, 60);
   }
   session.providerId = providerId;
   session.seen = session.seen || {};

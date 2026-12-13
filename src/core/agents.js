@@ -38,9 +38,14 @@ function readDir(dir, scope) {
     catch (_) { return null; }
   }).filter(Boolean);
 }
+let external = () => [];
+/** Agents that come from somewhere else (plugins). They are read-only. */
+function setExternal(fn) { external = fn; }
 function list(folder) {
+  let ext = []; try { ext = external(folder) || []; } catch (_) {}
   return [...readDir(dirFor('project', folder), 'project'), ...readDir(GLOBAL_DIR, 'global')]
-    .sort((a, b) => (a.scope === b.scope ? 0 : a.scope === 'project' ? -1 : 1) || String(a.name).localeCompare(String(b.name)));
+    .sort((a, b) => (a.scope === b.scope ? 0 : a.scope === 'project' ? -1 : 1) || String(a.name).localeCompare(String(b.name)))
+    .concat(ext);
 }
 function get(id, folder) { return list(folder).find(a => a.id === id) || null; }
 
@@ -79,6 +84,7 @@ function save(input, folder) {
   return saved;
 }
 function remove(id, folder) {
+  if (String(id).startsWith('plugin:')) throw new Error('This agent comes from a plugin. Turn the plugin off in Plugins instead.');
   const a = get(id, folder); if (!a) return false;
   try { syncClaude(Object.assign({}, a, { claudeSubagent: false }), folder); } catch (_) {}
   fs.unlinkSync(a.file);
@@ -250,4 +256,4 @@ function parseDesign(text) {
   }));
 }
 
-module.exports = { splitTeam, init, list, get, save, remove, parse, TEMPLATES, fromMarkdown, importMarkdown, detectClaude, importClaude, designPrompt, parseDesign, globalDir: () => GLOBAL_DIR };
+module.exports = { setExternal, splitTeam, init, list, get, save, remove, parse, TEMPLATES, fromMarkdown, importMarkdown, detectClaude, importClaude, designPrompt, parseDesign, globalDir: () => GLOBAL_DIR };

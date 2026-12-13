@@ -63,6 +63,54 @@ const Chat = (() => {
     }
   }
 
+  // ---------- slash commands: type / in the chat box ----------
+  const BUILTIN = [
+    { name: 'new', description: 'Start a new chat', run: () => newChat() },
+    { name: 'compact', description: 'Summarize older messages to save tokens', run: () => $('#btnCompact').click() },
+    { name: 'find', description: 'Find in this chat', run: () => Find.open() },
+    { name: 'search', description: 'Search in the project files', run: () => Search.show() },
+    { name: 'plugins', description: 'Install and manage plugins', run: () => Plugins.show('plugins') },
+    { name: 'mcp', description: 'MCP servers for every AI', run: () => Plugins.show('mcp') },
+    { name: 'agents', description: 'Open the agents', run: () => { document.body.classList.remove('side-hidden'); setView('agents'); } },
+    { name: 'usage', description: 'How much of each plan is used', run: () => { document.body.classList.remove('side-hidden'); setView('usage'); } }
+  ];
+  let cmds = [], slashSel = 0, slashItems = [];
+  async function reloadCommands() { try { cmds = await C.plugins.commands(App.folder || null); } catch (_) { cmds = []; } }
+  const SRC = { plugin: 'plugin', skill: 'skill', user: 'your command', project: 'this project' };
+  function hideSlash() { $('#slashMenu').classList.add('hidden'); slashItems = []; }
+  function showSlash() {
+    const v = $('#input').value;
+    const m = v.match(/^\/([\w.:-]*)$/);
+    if (!m) return hideSlash();
+    const q = m[1].toLowerCase();
+    const all = [...BUILTIN.map(b => ({ name: b.name, description: b.description, source: 'built-in', builtin: true })), ...cmds];
+    slashItems = all.filter(c => !q || c.name.toLowerCase().includes(q) || (c.alias || '').toLowerCase().includes(q) || (c.description || '').toLowerCase().includes(q))
+      .sort((a, b) => (b.name.toLowerCase().startsWith(q) || (b.alias || '').toLowerCase().startsWith(q)) - (a.name.toLowerCase().startsWith(q) || (a.alias || '').toLowerCase().startsWith(q))).slice(0, 40);
+    const box = $('#slashMenu'); box.innerHTML = '';
+    if (!slashItems.length) { box.append(el('div', { class: 'sm-empty muted small' }, cmds.length ? 'No command matches.' : 'No commands yet. Install plugins in Plugins, or add .md files to .claude/commands.')); box.classList.remove('hidden'); return; }
+    slashSel = Math.min(slashSel, slashItems.length - 1);
+    slashItems.forEach((c, i) => box.append(el('div', { class: 'sm-item' + (i === slashSel ? ' on' : ''), role: 'option', 'aria-selected': String(i === slashSel), onmousedown: e => { e.preventDefault(); slashSel = i; acceptSlash(); } },
+      el('span', { class: 'sm-cmd' }, el('code', {}, '/' + (c.alias || c.name)), c.argumentHint ? el('span', { class: 'muted small' }, ' ' + c.argumentHint) : null),
+      el('span', { class: 'sm-desc muted small' }, c.description || ''), el('span', { class: 'sm-src' }, c.plugin || SRC[c.source] || c.source))));
+    box.classList.remove('hidden');
+    const on = box.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
+  }
+  function acceptSlash() {
+    const c = slashItems[slashSel]; if (!c) return;
+    hideSlash();
+    if (c.builtin) { $('#input').value = ''; autosize(); BUILTIN.find(b => b.name === c.name).run(); return; }
+    $('#input').value = '/' + (c.alias || c.name) + ' '; autosize(); $('#input').focus();
+    if (!c.argumentHint) status(`Press Enter to send /${c.alias || c.name}, or add details after it.`);
+  }
+  $('#input').addEventListener('keydown', e => {
+    if ($('#slashMenu').classList.contains('hidden') || !slashItems.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); slashSel = (slashSel + (e.key === 'ArrowDown' ? 1 : -1) + slashItems.length) % slashItems.length; showSlash(); }
+    else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); e.stopImmediatePropagation(); acceptSlash(); }
+    else if (e.key === 'Escape') { e.stopImmediatePropagation(); hideSlash(); }
+  }, { capture: true });
+  $('#input').addEventListener('input', () => { slashSel = 0; showSlash(); });
+  $('#input').addEventListener('blur', () => setTimeout(hideSlash, 120));
+
   // ---------- find inside the open chat (Ctrl+F) ----------
   const Find = (() => {
     let ranges = [], cur = -1;
@@ -204,8 +252,9 @@ const Chat = (() => {
     }
     if (m.role === 'user') return el('div', { class: 'msg user' },
       (m.file || m.agentId || m.team) ? el('div', { class: 'ufile' }, [m.file ? '📄 ' + App.base(m.file) : '', m.team ? `👥 team of ${m.team.length}` : ''].filter(Boolean).join('  ·  ')) : null,
-      el('div', { class: 'body' }, m.content),
-      el('div', { class: 'actions' }, el('button', { html: icon('copy') + 'Copy', onclick: () => navigator.clipboard.writeText(m.content).then(() => toast('Copied')) }), el('button', { html: icon('edit') + 'Edit', onclick: () => { $('#input').value = m.content; autosize(); $('#input').focus(); } })));
+      m.command ? el('div', { class: 'body' }, el('code', { class: 'cmd-chip' }, m.command.split(/\s/)[0]), ' ' + m.command.slice(m.command.split(/\s/)[0].length).trim()) : el('div', { class: 'body' }, m.content),
+      m.command ? el('details', { class: 'activity' }, el('summary', {}, 'What the AI got'), el('div', { class: 'thought-text' }, m.content)) : null,
+      el('div', { class: 'actions' }, el('button', { html: icon('copy') + 'Copy', onclick: () => navigator.clipboard.writeText(m.command || m.content).then(() => toast('Copied')) }), el('button', { html: icon('edit') + 'Edit', onclick: () => { $('#input').value = m.command || m.content; autosize(); $('#input').focus(); } })));
     const body = el('div', { class: 'body' });
     if (m.error) body.textContent = m.content;
     else if (m.stopped && !m.content) body.append(el('p', { class: 'muted' }, 'Stopped before it wrote an answer. The steps above are kept and the AI will see them.'));
@@ -565,7 +614,7 @@ const Chat = (() => {
     await openChat(session.id); toggleChat(true);
   }
   async function openForFolder() {
-    await reloadAgents();
+    await reloadAgents(); reloadCommands();
     const key = App.folder || '_';
     const last = (App.state.lastChat || {})[key];
     const list = await C.chats.list(App.folder || null);
@@ -599,6 +648,9 @@ const Chat = (() => {
     }
     const content = input.value.trim();
     if (!retry && !content) return;
+    const bi = !retry && BUILTIN.find(c => content === '/' + c.name);
+    if (bi) { input.value = ''; autosize(); hideSlash(); bi.run(); return; }
+    hideSlash();
     const providerId = $('#provider').value;
     if (!providerId) return toast('Connect an AI first (AI accounts).');
     const p = App.prov(providerId);
@@ -677,5 +729,5 @@ const Chat = (() => {
   $('#chatTitle').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
   setInterval(() => { if (Object.keys(App.cooldowns).length && !busy) renderProviders(); }, 60000);
 
-  return { find: (t) => Find.open(t), colorize, renderChips, aiPopover, render, renderProviders, renderList, openForFolder, newChat, mention, focusWithSelection, updateAttach, updateStatusAI, reloadAgents, useAgent, clearModels: () => { App.models = {}; } };
+  return { reloadCommands, find: (t) => Find.open(t), colorize, renderChips, aiPopover, render, renderProviders, renderList, openForFolder, newChat, mention, focusWithSelection, updateAttach, updateStatusAI, reloadAgents, useAgent, clearModels: () => { App.models = {}; } };
 })();

@@ -2,6 +2,7 @@
 /* Line icons (24px grid, 1.6 stroke). Inline SVG so they follow currentColor. */
 (function () {
   const P = {
+    puzzle: '<path d="M9 4.5a2 2 0 1 1 4 0V6h3.5a1.5 1.5 0 0 1 1.5 1.5V11h-1.5a2 2 0 1 0 0 4H18v3.5a1.5 1.5 0 0 1-1.5 1.5H13v-1.5a2 2 0 1 0-4 0V20H5.5A1.5 1.5 0 0 1 4 18.5V15h1.5a2 2 0 1 0 0-4H4V7.5A1.5 1.5 0 0 1 5.5 6H9z"/>',
     panelRight: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14.5 4v16"/>',
     collapse: '<path d="M8 4l4 4 4-4"/><path d="M8 20l4-4 4 4"/><path d="M4 12h16"/>',
     arrowUp: '<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>',

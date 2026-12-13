@@ -1,6 +1,6 @@
 {
   "name": "codidor",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "A desktop IDE that puts Claude, ChatGPT and Gemini in one conversation and switches between them when one runs out.",
   "main": "src/main.js",
   "scripts": {
@@ -17,10 +17,14 @@
   "dependencies": {
     "@fontsource-variable/instrument-sans": "^5.3.1",
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
+    "adm-zip": "^0.6.1",
     "monaco-editor": "^0.58.0",
-    "node-pty": "^1.1.0"
+    "node-pty": "^1.1.0",
+    "smol-toml": "^1.9.1",
+    "tar": "^8.1.8"
   },
   "devDependencies": {
     "electron": "^45.6.2",

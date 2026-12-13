@@ -31,6 +31,7 @@
     <button data-view="search" class="act" title="Search in project (Ctrl+Shift+F)"><span data-icon="search"></span></button>
     <button data-view="chats" class="act" title="Chats and chat search (Ctrl+Shift+H)"><span data-icon="history"></span></button>
     <button data-view="agents" class="act" title="Agents (Ctrl+Shift+A)"><span data-icon="agents"></span></button>
+    <button data-view="plugins" class="act" title="Plugins and MCP servers (Ctrl+Shift+X)"><span data-icon="puzzle"></span></button>
     <button data-view="usage" class="act" title="Usage (Ctrl+Shift+U)"><span data-icon="gauge"></span></button>
     <button data-view="accounts" class="act" title="AI accounts"><span data-icon="plug"></span><i id="accBadge" class="badge-dot hidden"></i></button>
     <div class="spacer"></div>
@@ -96,6 +97,11 @@
       <div id="agentList"></div>
       <div id="agentDrop" class="dropzone">Drop .md files here to turn them into agents</div>
       <div class="pad"><select id="agentTemplate" class="full"><option value="">Add from a template…</option></select></div>
+    </section>
+    <section id="view-plugins" class="view hidden">
+      <header class="vhead"><span>Plugins &amp; MCP</span><div class="spacer"></div><button class="tbtn" id="btnPlgRefresh" title="Refresh"><span data-icon="refresh"></span></button></header>
+      <div class="ptabs" role="tablist"><button class="ptab on" data-tab="plugins" role="tab" aria-selected="true">Plugins</button><button class="ptab" data-tab="mcp" role="tab" aria-selected="false">MCP servers</button></div>
+      <div id="plgBody"></div>
     </section>
     <section id="view-usage" class="view hidden">
       <header class="vhead"><span>Usage</span><div class="spacer"></div><button class="tbtn" id="btnUsageRefresh" title="Refresh"><span data-icon="refresh"></span></button></header>
@@ -186,6 +192,7 @@
       <div id="teamBar" class="team-bar hidden"></div>
       <div class="compose-card">
         <div id="attach" class="attach hidden"></div>
+        <div id="slashMenu" class="slash-menu hidden" role="listbox" aria-label="Commands"></div>
         <textarea id="input" rows="2" placeholder="Ask, or describe a change…"></textarea>
         <div class="compose-bar">
           <button id="aiChip" class="chip ai-chip" title="AI, model and effort"></button>
@@ -233,6 +240,7 @@
 <script src="editor.js"></script>
 <script src="chat.js"></script>
 <script src="search.js"></script>
+<script src="plugins.js"></script>
 <script src="accounts.js"></script>
 <script src="agents.js"></script>
 <script src="usage.js"></script>

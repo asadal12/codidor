@@ -10,7 +10,8 @@ const Agents = (() => {
     if (!App.agents.length) box.append(el('p', { class: 'muted pad' }, 'No agents yet. Create one with ＋ or start from a template below.'));
     let lastScope = null;
     for (const a of App.agents) {
-      if (a.scope !== lastScope) { box.append(el('div', { class: 'agroup' }, a.scope === 'project' ? `THIS PROJECT${App.folder ? ' · ' + App.base(App.folder) : ''}` : 'ALL PROJECTS')); lastScope = a.scope; }
+      const grp = a.scope === 'plugin' ? 'plugin:' + a.plugin : a.scope;
+      if (grp !== lastScope) { box.append(el('div', { class: 'agroup' }, a.scope === 'project' ? `THIS PROJECT${App.folder ? ' · ' + App.base(App.folder) : ''}` : a.scope === 'plugin' ? `FROM PLUGIN · ${a.plugin}` : 'ALL PROJECTS')); lastScope = grp; }
       const prov = a.ai && App.prov(a.ai);
       box.append(el('div', { class: 'agent', title: a.description || '' },
         el('div', { class: 'ag-top' }, el('i', { style: `background:${a.color || '#888'}` }), el('b', {}, a.name),
@@ -20,8 +21,8 @@ const Agents = (() => {
         el('div', { class: 'ag-btns' },
           el('button', { class: 'small primary', onclick: () => Chat.useAgent(a.id, false) }, 'Use'),
           el('button', { class: 'small', title: 'Add as a subagent to the next message', onclick: () => Chat.useAgent(a.id, true) }, '+ Team'),
-          el('button', { class: 'small', onclick: () => openEditor(a) }, 'Edit'),
-          el('button', { class: 'small', title: 'Delete', html: icon('trash'), onclick: async () => { if (!confirm(`Delete the agent "${a.name}"?`)) return; try { await C.agents.remove(a.id, App.folder); await Chat.reloadAgents(); } catch (e) { toast(clean(e)); } } }))));
+          a.readOnly ? el('button', { class: 'small', title: 'This agent comes from a plugin. Make your own copy to change it.', onclick: () => { const t = Object.assign({}, a); delete t.id; delete t.readOnly; delete t.file; t.scope = App.folder ? 'project' : 'global'; openEditor(null, t); } }, 'Copy and edit') : el('button', { class: 'small', onclick: () => openEditor(a) }, 'Edit'),
+          a.readOnly ? null : el('button', { class: 'small', title: 'Delete', html: icon('trash'), onclick: async () => { if (!confirm(`Delete the agent "${a.name}"?`)) return; try { await C.agents.remove(a.id, App.folder); await Chat.reloadAgents(); } catch (e) { toast(clean(e)); } } }))));
     }
   }
 

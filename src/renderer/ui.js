@@ -92,6 +92,7 @@ function setView(name) {
   if (name === 'agents') Agents.render();
   if (name === 'usage') Usage.refresh();
   if (name === 'projects') Projects.render();
+  if (name === 'plugins') Plugins.load();
 }
 $$('#activity .act[data-view]').forEach(b => b.addEventListener('click', () => {
   if (App.view === b.dataset.view && !document.body.classList.contains('side-hidden')) { document.body.classList.add('side-hidden'); b.classList.remove('active'); }
