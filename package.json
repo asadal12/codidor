@@ -1,14 +1,15 @@
 {
   "name": "codidor",
-  "version": "0.9.0",
-  "description": "A desktop IDE that puts Claude, ChatGPT and Gemini in one conversation and switches between them when one runs out.",
+  "version": "0.9.2",
+  "description": "One editor, every AI: Claude, ChatGPT and Gemini in one shared conversation.",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
     "dist:win": "electron-builder --win --x64",
     "dist:mac": "electron-builder --mac",
     "dist:linux": "electron-builder --linux",
-    "pack:win-from-linux": "electron-builder --win dir --x64 && cd build && makensis -DVERSION=$npm_package_version -DSRCDIR=../dist/win-unpacked -DOUTFILE=../dist/Codidor-Setup-$npm_package_version.exe installer.nsi"
+    "pack:win-from-linux": "electron-builder --win dir --x64 && cd build && makensis -DVERSION=$npm_package_version -DSRCDIR=../dist/win-unpacked -DOUTFILE=../dist/Codidor-Setup-$npm_package_version.exe installer.nsi",
+    "test": "node --test test/*.test.js"
   },
   "keywords": [],
   "author": "Ali Arshad Sadal",
@@ -51,7 +52,6 @@
       "!node_modules/node-pty/build/**",
       "!node_modules/node-pty/deps/**",
       "!node_modules/node-pty/src/**",
-      "!node_modules/node-pty/prebuilds/darwin-*/**",
       "!**/*.pdb"
     ],
     "asarUnpack": [
@@ -69,7 +69,10 @@
         }
       ],
       "icon": "build/icon.ico",
-      "signAndEditExecutable": false
+      "signAndEditExecutable": false,
+      "files": [
+        "!node_modules/node-pty/prebuilds/darwin-*/**"
+      ]
     },
     "nsis": {
       "oneClick": false,
@@ -85,9 +88,19 @@
     },
     "mac": {
       "target": [
-        "dmg"
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
       ],
-      "category": "public.app-category.developer-tools"
+      "category": "public.app-category.developer-tools",
+      "artifactName": "Codidor-${version}-mac-${arch}.${ext}",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
     },
     "linux": {
       "target": [

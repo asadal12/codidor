@@ -15,6 +15,9 @@ function defaultConfig() {
   return {
     version: 3,
     autoSwitch: true,
+    proactiveHandoff: true,
+    handoffRemainingPercent: 2,
+    handoffContext: 'compact',
     cooldownMinutes: 60,
     reuseSessions: true,   // an AI that answers again only gets what is new since its last reply
     teamRounds: 3,         // how many rounds team agents may talk to each other (1 = no discussion)

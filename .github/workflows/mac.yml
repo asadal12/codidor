@@ -1,0 +1,66 @@
+# Builds the Mac app (.dmg for Apple silicon and Intel) and attaches it to a GitHub release.
+#
+# - Publish a release on GitHub: the .dmg files are built and attached automatically.
+# - Already published one? Actions > "Mac app" > Run workflow, type the tag.
+# - Every push to main also builds it, to check that the build still works.
+#
+# The app is not signed or notarized (that needs a paid Apple developer account),
+# so macOS asks you to right-click > Open the first time.
+name: Mac app
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release to attach the .dmg files to
+        required: true
+        default: Main
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mac-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run the tests
+        run: npm test
+
+      - name: Build the app
+        run: npx electron-builder --mac --publish never
+
+      - name: List what was built
+        run: ls -lh dist/*.dmg
+
+      - name: Keep the .dmg files with this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: Codidor-Mac
+          path: dist/*.dmg
+
+      - name: Attach them to the release
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" dist/*.dmg --clobber --repo "$GITHUB_REPOSITORY"

@@ -10,11 +10,72 @@ const Chat = (() => {
 
   C.ai.onEvent(({ sessionId, ev }) => { if (session && sessionId === session.id) handle(ev); });
 
+  const attachmentDrafts = new Map();
+  let attaching = false;
+  const pendingFiles = () => session ? attachmentDrafts.get(session.id) || [] : [];
+  async function attachmentChat() {
+    if (!session) { session = await C.chats.create(App.folder || null, $('#provider').value || undefined); render(); }
+    return session.id;
+  }
+  function attachmentNodes(files, remove) {
+    return el('div', { class: 'attachment-list' }, ...files.map(a => el('div', { class: 'attachment-card', title: a.name },
+      a.kind === 'image' ? el('img', { src: a.url, alt: a.name, loading: 'lazy' }) : el('span', { class: 'file-symbol' }, a.kind === 'pdf' ? 'PDF' : 'FILE'),
+      el('button', { class: 'attachment-name', title: 'Show saved file', onclick: () => C.attachments.open(session.id, a.id) }, a.name, el('small', {}, a.size >= 1048576 ? (a.size / 1048576).toFixed(1) + ' MB' : Math.ceil(a.size / 1024) + ' KB')),
+      remove ? el('button', { class: 'tbtn', 'aria-label': `Remove ${a.name}`, onclick: () => remove(a.id) }, '×') : null)));
+  }
+  function renderAttachmentTray() {
+    const tray = $('#attachmentTray'); tray.innerHTML = '';
+    tray.append(attachmentNodes(pendingFiles(), id => { attachmentDrafts.set(session.id, pendingFiles().filter(a => a.id !== id)); renderAttachmentTray(); syncSendBtn(); }));
+    $('#btnAttach').disabled = attaching;
+  }
+  async function attachFiles(files) {
+    if (attaching) return;
+    attaching = true;
+    try {
+      const sid = await attachmentChat(); renderAttachmentTray();
+      const old = attachmentDrafts.get(sid) || [];
+      if (files && (files.length + old.length > 10 || [...files].some(f => f.size > 20 * 1048576))) throw new Error('Attach up to 10 files, each 20 MB or smaller.');
+      const added = files ? await C.attachments.add(sid, await Promise.all([...files].map(async f => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })))) : await C.attachments.pick(sid);
+      if (old.length + added.length > 10 || [...old, ...added].reduce((n, a) => n + a.size, 0) > 50 * 1048576) throw new Error('Attach up to 10 files, totaling 50 MB or less.');
+      attachmentDrafts.set(sid, [...old, ...added]);
+    } catch (e) { toast(clean(e)); }
+    finally { attaching = false; renderAttachmentTray(); syncSendBtn(); }
+  }
+  $('#btnAttach').onclick = () => attachFiles();
+  const compose = $('.compose-card');
+  compose.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); compose.classList.add('file-drop'); } });
+  compose.addEventListener('dragleave', e => { if (!compose.contains(e.relatedTarget)) compose.classList.remove('file-drop'); });
+  compose.addEventListener('drop', e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); e.stopPropagation(); compose.classList.remove('file-drop'); attachFiles(e.dataTransfer.files); });
+  $('#input').addEventListener('paste', e => {
+    const images = [...e.clipboardData.items].filter(i => i.kind === 'file').map(i => i.getAsFile()).filter(Boolean);
+    if (images.length) { e.preventDefault(); attachFiles(images); }
+  });
+  $('#handoffContext').onchange = async e => {
+    if (session) { session.contextMode = e.target.value; await C.chats.patch(session.id, { contextMode: e.target.value }); }
+    updateMeter();
+  };
+  $('#btnHandoff').onclick = async () => {
+    if (!busy || !session) return;
+    const b = $('#btnHandoff'); b.disabled = true;
+    try {
+      await C.ai.handoff(session.id, { providerId: $('#provider').value, model: $('#model').value.startsWith('__') ? '' : $('#model').value, effort: $('#effort').value, contextMode: $('#handoffContext').value });
+      status('Saving progress and switching models.');
+    } catch (e) { toast(clean(e)); }
+    finally { b.disabled = false; }
+  };
+
   // ---------- live events ----------
   function handle(ev) {
     const box = $('#messages');
     track(ev);
     if (ev.type === 'session') { session = ev.session; render(); }
+    else if (ev.type === 'handoff') { session.handoff = ev.checkpoint; render(); }
+    else if (ev.type === 'quota') {
+      const windows = ev.windows.filter(w => typeof w.usedPercent === 'number');
+      const most = windows.sort((a, b) => b.usedPercent - a.usedPercent)[0];
+      $('#quotaStatus').textContent = most ? `${Math.max(0, 100 - most.usedPercent).toFixed(1)}% plan left` : '';
+      $('#quotaStatus').title = windows.map(w => `${w.label}: ${Math.max(0, 100 - w.usedPercent).toFixed(1)}% remaining`).join('\n');
+    }
     else if (ev.type === 'team') {
       teamBox = el('div', { class: 'teamrun' }, el('div', { class: 'tr-head' }, `👥 ${ev.members.length} subagent${ev.members.length > 1 ? 's' : ''} working in parallel…`));
       teamBox.dataset.rounds = ev.rounds || 1;
@@ -34,7 +95,7 @@ const Chat = (() => {
     else if (ev.type === 'leadStart' && teamBox) { teamBox.querySelector('.tr-head').textContent = '👥 Subagents finished. The lead is combining their work…'; }
     else if (ev.type === 'start') {
       if (live) live.node.remove();
-      liveText = '';
+      liveText = ''; $('#quotaStatus').textContent = '';
       const body = el('div', { class: 'body' }, el('span', { class: 'typing' }, el('b'), el('b'), el('b')));
       const who = el('div', { class: 'who' }, el('span', { style: `color:${ev.color}` }, ev.name), el('span', { class: 'mdl' }), el('span', { class: 'ctx' }), el('span', { class: 'time' }, 'working…'));
       const acts = el('div', { class: 'activity live' });
@@ -222,8 +283,8 @@ const Chat = (() => {
   /** How much Codidor sent for this answer. A continued session only gets what is new. */
   function ctxTag(c) {
     if (!c || !c.sent) return el('span', { class: 'ctx' });
-    const saved = c.resumed && c.full > c.sent;
-    return el('span', { class: 'ctx' + (saved ? ' saved' : ''), title: saved
+    const saved = (c.resumed || c.compact) && c.full > c.sent;
+    return el('span', { class: 'ctx' + (saved ? ' saved' : ''), title: c.compact ? `Compact handoff: task, progress, decisions and remaining work. Estimated text size ${ktok(c.sent)} tokens. Summaries can omit details; choose Full chat for complete history.` : saved
       ? `This AI continued its own session, so Codidor only sent what was new: about ${ktok(c.sent)} tokens instead of ${ktok(c.full)} for the whole chat. It still knows the whole chat.`
       : `Codidor sent the whole chat: about ${ktok(c.sent)} tokens.` }, saved ? `${ktok(c.sent)} tok sent · saved ${ktok(c.full - c.sent)}` : `${ktok(c.sent)} tok sent`);
   }
@@ -252,6 +313,7 @@ const Chat = (() => {
     }
     if (m.role === 'user') return el('div', { class: 'msg user' },
       (m.file || m.agentId || m.team) ? el('div', { class: 'ufile' }, [m.file ? '📄 ' + App.base(m.file) : '', m.team ? `👥 team of ${m.team.length}` : ''].filter(Boolean).join('  ·  ')) : null,
+      m.attachments && m.attachments.length ? attachmentNodes(m.attachments) : null,
       m.command ? el('div', { class: 'body' }, el('code', { class: 'cmd-chip' }, m.command.split(/\s/)[0]), ' ' + m.command.slice(m.command.split(/\s/)[0].length).trim()) : el('div', { class: 'body' }, m.content),
       m.command ? el('details', { class: 'activity' }, el('summary', {}, 'What the AI got'), el('div', { class: 'thought-text' }, m.content)) : null,
       el('div', { class: 'actions' }, el('button', { html: icon('copy') + 'Copy', onclick: () => navigator.clipboard.writeText(m.command || m.content).then(() => toast('Copied')) }), el('button', { html: icon('edit') + 'Edit', onclick: () => { $('#input').value = m.command || m.content; autosize(); $('#input').focus(); } })));
@@ -270,14 +332,14 @@ const Chat = (() => {
       el('div', { class: 'who' }, el('span', { style: `color:${m.error ? 'var(--danger)' : colorOf(m.providerId)}` }, m.error ? 'No answer' : (m.providerName || 'AI')),
         m.agentName ? el('span', { class: 'agent-tag', style: `border-color:${m.agentColor || 'var(--line)'}` }, m.agentName) : null,
         m.mode && m.mode !== 'ask' && !m.error ? el('span', { class: 'mode-tag' }, m.mode === 'full' ? 'full access' : 'edit') : null,
-        m.stopped ? el('span', { class: 'stop-tag', title: 'You stopped this answer. Everything it did and wrote so far is kept, and the next AI sees it.' }, 'Stopped') : null,
+        m.stopped ? el('span', { class: 'stop-tag', title: 'You stopped this answer. Everything it did and wrote so far is kept, and the next AI sees it.' }, m.handoff ? 'Handed off' : 'Stopped') : null,
         el('span', { class: 'mdl' }, metaLine(m)), m.ctx ? ctxTag(m.ctx) : null,
         el('span', { class: 'time' }, m.at ? fmtTime(m.at) : '')),
       thoughtBlock(m.thoughts), activityBlock(m.activity), body, actions);
   }
   function render() {
     const box = $('#messages');
-    box.querySelectorAll('.msg, .notice, .teamrun').forEach(n => n.remove());
+    box.querySelectorAll('.msg, .notice, .teamrun, .checkpoint').forEach(n => n.remove());
     const msgs = session ? session.messages : [];
     $('#chatEmpty').classList.toggle('hidden', msgs.length > 0);
     $('#chatTitle').value = session ? session.title : 'New chat';
@@ -295,6 +357,8 @@ const Chat = (() => {
       const c = m.role === 'assistant' ? (m.error ? 'var(--danger)' : colorOf(m.providerId)) : m.role === 'subagent' ? colorOf(m.providerId) : colorAt(i);
       nodes[i].style.setProperty('--rail', c);
     });
+    if (session && session.handoff) box.append(el('details', { class: 'checkpoint' }, el('summary', {}, 'Model handoff: task, progress and next steps'), el('div', { class: 'muted small' }, session.handoff.reason + (session.handoff.generated ? ' · Model summary' : ' · Recorded activity checkpoint')), el('div', { class: 'body', html: md(session.handoff.text) })));
+    renderAttachmentTray();
     updateMeter();
     colorize(box);
     box.scrollTop = box.scrollHeight;
@@ -407,6 +471,7 @@ const Chat = (() => {
     sel.value = enabled.some(p => p.id === want) ? want : (enabled[0] ? enabled[0].id : '');
     sel.style.borderColor = colorOf(sel.value);
     $('#autoSwitch').checked = !!App.config.autoSwitch;
+    $('#handoffContext').value = session && session.contextMode || App.config.handoffContext || 'compact';
     updateModeAvailability();
     loadModels(sel.value);
   }
@@ -479,7 +544,7 @@ const Chat = (() => {
     let msgs = session.messages.filter(m => (m.role === 'user' || m.role === 'assistant') && !m.error);
     let chars = 0;
     if (session.summary) { const i = msgs.findIndex(m => m.id === session.summary.afterId); if (i >= 0) { msgs = msgs.slice(i + 1); chars += session.summary.text.length; } }
-    const size = m => m.content.length + (m.thoughts ? m.thoughts.length : 0);
+    const size = m => (m.content || '').length + (m.thoughts ? m.thoughts.length : 0);
     chars += msgs.reduce((a, m) => a + size(m), 0);
     const pid = $('#provider').value;
     const p = App.prov(pid); const max = p ? Number(p.maxContextChars) || 300000 : 0;
@@ -492,6 +557,11 @@ const Chat = (() => {
       ? `${p ? p.name : 'This AI'} continues its own session, so the next message only sends what is new: about ${k(Math.round(next / 4))} tokens plus your message. The whole chat is ≈ ${k(Math.round(chars / 4))} tokens.`
       : `The whole shared chat is ≈ ${k(Math.round(chars / 4))} tokens` + (max ? ` of ~${k(Math.round(max / 4))} for this AI` : '') + '. Use ⇊ to compact.';
     $('#ctxMeter').style.color = max && chars > max * 0.8 ? 'var(--danger)' : '';
+    if ($('#handoffContext').value === 'compact' && session.handoff && !(at >= 0 && next < chars)) {
+      $('#ctxMeter').textContent = 'Compact handoff';
+      $('#ctxMeter').title = 'The next model receives the saved checkpoint, newer messages and attached files. Full chat sends the complete history if it fits. Token sizes are estimates, not billed usage.';
+      $('#ctxMeter').style.color = '';
+    }
   }
   function updateAttach() {
     const p = Editor.activePath(); const a = $('#attach');
@@ -630,16 +700,17 @@ const Chat = (() => {
   let steer = null;
   function sendText(t) { $('#input').value = t; autosize(); send(); }
   function syncSendBtn() {
-    const has = !!$('#input').value.trim();
+    const has = !!$('#input').value.trim() || pendingFiles().length > 0;
     $('#send').classList.toggle('hidden', busy && !has);
     $('#send').title = busy ? 'Stop the AI (its work is kept) and send this instead' : 'Send (Enter)';
     $('#send').classList.toggle('steer', busy && has);
   }
   async function send(retry = false) {
     const input = $('#input');
+    if (attaching) return toast('Wait for the attachments to finish loading.');
     if (busy) {
       const t = input.value.trim();
-      if (!t || !session || steer !== null) return;
+      if ((!t && !pendingFiles().length) || !session || steer !== null) return;
       steer = t; input.value = ''; autosize(); syncSendBtn();
       status('Stopping and sending your message…');
       if (run) { run.steering = true; paintBar(); }
@@ -647,7 +718,7 @@ const Chat = (() => {
       return;
     }
     const content = input.value.trim();
-    if (!retry && !content) return;
+    if (!retry && !content && !pendingFiles().length) return;
     const bi = !retry && BUILTIN.find(c => content === '/' + c.name);
     if (bi) { input.value = ''; autosize(); hideSlash(); bi.run(); return; }
     hideSlash();
@@ -660,25 +731,28 @@ const Chat = (() => {
     const attachOn = !$('#attach').classList.contains('hidden') && $('#attach').dataset.off !== '1';
     const activeFile = attachOn ? Editor.activePath() : null;
     const selection = attachOn ? Editor.selection() : '';
-    if (!retry) { input.value = ''; autosize(); }
+    const sendSessionId = session.id;
+    const sendingFiles = retry ? [] : [...pendingFiles()];
+    if (!retry) { attachmentDrafts.set(sendSessionId, []); renderAttachmentTray(); input.value = ''; autosize(); }
     setBusy(true);
     try {
       await Editor.saveAll(); // the AI should see what you see
       await C.ai.send({
-        sessionId: session.id, content, providerId, retry, mode: $('#mode').disabled ? 'ask' : $('#mode').value, activeFile, selection,
+        sessionId: sendSessionId, content, providerId, retry, attachmentIds: sendingFiles.map(a => a.id), contextMode: $('#handoffContext').value, mode: $('#mode').disabled ? 'ask' : $('#mode').value, activeFile, selection,
         model: mv.startsWith('__') ? '' : mv, effort: $('#effort').classList.contains('hidden') ? '' : $('#effort').value,
         agentId: $('#agent').value || null, team: [...team]
       });
     } catch (e) {
       if (live) { live.node.remove(); live = null; }
       toast(clean(e));
+      if (!retry && sendingFiles.length) { attachmentDrafts.set(sendSessionId, [...sendingFiles, ...(attachmentDrafts.get(sendSessionId) || [])]); renderAttachmentTray(); }
       if (!retry && content && !input.value) { input.value = content; autosize(); }
     } finally {
       setBusy(false); $('#stAI').textContent = ''; updateStatusAI(); if (run) { run = null; paintBar(); clearInterval(runTimer); runTimer = 0; }
       if (steer !== null) { status(''); const t = steer; steer = null; const keep = input.value; sendText(t); if (keep.trim()) { input.value = keep; autosize(); } }
     }
   }
-  function setBusy(b) { busy = b; syncSendBtn(); $('#input').placeholder = b ? 'Type to correct it. Enter stops it (its work is kept) and sends this instead.' : 'Ask, or describe a change…'; $('#stop').classList.toggle('hidden', !b); $('#btnCompact').disabled = b; document.body.classList.toggle('ai-busy', b); }
+  function setBusy(b) { busy = b; $('#btnHandoff').classList.toggle('hidden', !b); $('#quotaStatus').textContent = ''; syncSendBtn(); $('#input').placeholder = b ? 'Type to correct it. Enter stops it (its work is kept) and sends this instead.' : 'Ask, or describe a change…'; $('#stop').classList.toggle('hidden', !b); $('#btnCompact').disabled = b; document.body.classList.toggle('ai-busy', b); }
   async function compact() {
     if (!session || busy) return;
     if (!confirm('Ask the selected AI to summarize this chat so far? Older messages are then sent as that summary, which saves context and usage for every AI.')) return;
@@ -718,7 +792,8 @@ const Chat = (() => {
   $('#provider').onchange = async e => {
     $('#provider').style.borderColor = colorOf(e.target.value); updateModeAvailability(); updateMeter();
     await loadModels(e.target.value); updateStatusAI();
-    if (session) { session = await C.chats.patch(session.id, { providerId: e.target.value }); render(); }
+    if (session && !busy) { session = await C.chats.patch(session.id, { providerId: e.target.value }); render(); }
+    if (busy) toast('AI selected. Click Switch now to save progress and continue with it.');
   };
   $('#autoSwitch').onchange = async e => {
     const cfg = JSON.parse(JSON.stringify(App.config)); cfg.autoSwitch = e.target.checked;

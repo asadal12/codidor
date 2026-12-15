@@ -192,6 +192,7 @@
       <div id="teamBar" class="team-bar hidden"></div>
       <div class="compose-card">
         <div id="attach" class="attach hidden"></div>
+        <div id="attachmentTray" class="attachment-tray" aria-label="Attached files"></div>
         <div id="slashMenu" class="slash-menu hidden" role="listbox" aria-label="Commands"></div>
         <textarea id="input" rows="2" placeholder="Ask, or describe a change…"></textarea>
         <div class="compose-bar">
@@ -202,6 +203,10 @@
             <button data-mode="full" title="May edit files and run commands">Full</button>
           </div>
           <div class="brk"></div>
+          <button id="btnAttach" class="chip" title="Attach photos or files, or drop files or paste a photo here" aria-label="Attach photos or files">+ Files</button>
+          <label class="context-choice" title="Choose what a model receives when taking over">Context <select id="handoffContext" aria-label="Model handoff context"><option value="compact">Compact handoff</option><option value="full">Full chat</option></select></label>
+          <button id="btnHandoff" class="chip hidden" title="Stop and save work, then continue with the selected AI and model">Switch now</button>
+          <span id="quotaStatus" class="meter" role="status"></span>
           <button id="agentChip" class="chip" title="Agent for this message"></button>
           <button id="btnTeam" class="chip" title="Subagents: work in parallel and report to the lead"></button>
           <div class="spacer"></div>

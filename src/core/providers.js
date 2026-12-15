@@ -3,6 +3,8 @@
 const fs = require('fs');
 const path = require('path');
 const plat = require('./platform');
+const attachments = require('./attachments');
+const { parseQuotaJson } = require('./usage');
 
 class ProviderError extends Error {
   // kind: limit | auth | missing | cancelled | error
@@ -109,14 +111,16 @@ function systemText(provider, opts) {
 function buildContext(session, provider, opts = {}) {
   const budget = Number(provider.maxContextChars) || 300000;
   let { msgs, summary } = contextMessages(session);
+  const withFiles = m => ({ ...m, content: [m.content, ...(m.attachments || []).map(a => attachments.note(opts.sessionId || session.id, a, provider.type === 'cli'))].filter(Boolean).join('\n\n') });
+  msgs = msgs.map(withFiles);
   if (opts.extraUser) msgs = msgs.concat([{ role: 'user', content: opts.extraUser }]);
   const merged = [];
   for (const m of msgs) {
     const role = m.role === 'user' ? 'user' : 'assistant';
     const last = merged[merged.length - 1];
     const text = turnText(m);
-    if (last && last.role === role) { last.content += '\n\n' + text; last.parts.push({ h: header(m), text }); }
-    else merged.push({ role, content: text, parts: [{ h: header(m), text }] });
+    if (last && last.role === role) { last.content += '\n\n' + text; last.parts.push({ h: header(m), text }); last.attachments.push(...(m.attachments || [])); }
+    else merged.push({ role, content: text, parts: [{ h: header(m), text }], attachments: [...(m.attachments || [])] });
   }
   let system = systemText(provider, opts);
   if (summary) system += `\n\nSummary of the earlier part of this conversation:\n${summary}`;
@@ -130,14 +134,15 @@ function buildContext(session, provider, opts = {}) {
   let kept = merged.slice(start);
   const trimmed = start > 0;
   while (kept.length > 1 && kept[0].role !== 'user') kept = kept.slice(1);
+  if (trimmed && opts.contextMode === 'full') throw new ProviderError('context', 'The full chat exceeds this AI context budget. Choose Compact handoff or increase the context budget in Settings.');
   if (trimmed) system += '\n\n(Older messages were left out to fit your context window.)';
-  const messages = kept.map(({ role, content }) => ({ role, content }));
+  const messages = kept.map(({ role, content, attachments: files }) => ({ role, content, attachments: files }));
   if (now && messages.length && messages[messages.length - 1].role === 'user') messages[messages.length - 1].content += `\n\n---\n${now}`;
   const transcript = ['<system>', system, '</system>', '',
     ...kept.flatMap(m => m.parts.map(p => `### ${p.h}\n${p.text}\n`)),
     now ? `### NOW\n${now}\n` : '',
     '### (Write the next ASSISTANT reply now.)'].join('\n');
-  return { system, messages, transcript, trimmed, chars: transcript.length };
+  return { system, messages, transcript, trimmed, chars: transcript.length, sessionId: opts.sessionId || session.id, attachments: kept.flatMap(m => m.attachments || []) };
 }
 
 /** For an AI that continues its own session: only what is new since its last reply. Nothing is lost,
@@ -149,12 +154,12 @@ function buildDelta(newMsgs, provider, opts = {}) {
   const lines = [];
   if (others.length) lines.push('(Codidor) Other assistants worked in this shared conversation since your last reply. Here is everything new, in order:', '');
   else if (newMsgs.some(own)) lines.push('(Codidor) The user stopped your last reply before it was finished. Here is what you had done so far, and what the user said after:', '');
-  for (const m of newMsgs) lines.push(`### ${header(m)}`, turnText(m), '');
+  for (const m of newMsgs) lines.push(`### ${header(m)}`, turnText(m), ...(m.attachments || []).map(a => attachments.note(opts.sessionId, a, provider.type === 'cli')), '');
   if (opts.extraUser) lines.push('### USER', opts.extraUser, '');
   if (now) lines.push('### NOW', now, '');
   lines.push(others.length || opts.extraUser || newMsgs.some(own) ? 'Reply to the latest USER message.' : '');
   const transcript = lines.join('\n').trim();
-  return { system: '', messages: [{ role: 'user', content: transcript }], transcript, resumed: true, chars: transcript.length };
+  return { system: '', messages: [{ role: 'user', content: transcript, attachments: newMsgs.flatMap(m => m.attachments || []) }], transcript, resumed: true, chars: transcript.length, sessionId: opts.sessionId, attachments: newMsgs.flatMap(m => m.attachments || []) };
 }
 
 // ---------- CLI (subscription) providers ----------
@@ -196,15 +201,20 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
     const modeArgs = (p.modeArgs && p.modeArgs[mode]) || [];
     const fill = (arr, key, val) => (val ? (arr || []).map(a => String(a).split(`{${key}}`).join(val)) : []);
     const streamKind = p.stream === 'claude' || p.stream === 'codex' ? p.stream : null;
+    const images = ctx.sessionId ? attachments.materialize(ctx.sessionId, ctx.attachments).filter(a => a.kind === 'image') : [];
+    if (images.length && streamKind === 'claude') { pm = 'stdin'; instruction = ''; }
     const extraFlags = [...fill(p.modelArgs, 'model', model), ...fill(p.effortArgs, 'effort', effort),
       ...(streamKind === 'claude' ? ['--output-format', 'stream-json', '--verbose'] : streamKind === 'codex' ? ['--json'] : []),
-      ...(ctx.toolArgs || []), ...fill(p.resumeArgs, 'sid', resume)];
+      ...(ctx.toolArgs || []),
+      ...(images.length && streamKind === 'claude' ? ['--input-format', 'stream-json'] : []),
+      ...fill(p.resumeArgs, 'sid', resume),
+      ...(streamKind === 'codex' ? images.flatMap(a => ['--image', a.path]) : [])];
     const agyBefore = p.sessionFrom === 'agy-cache' ? agyConversation(cwd) : null;
     const args = [];
     let placed = false;
     for (const a of p.args || []) {
       if (a === '{mode}') { args.push(...modeArgs, ...extraFlags); placed = true; }
-      else args.push(String(a).split('{instruction}').join(instruction));
+      else if (a !== '{instruction}' || instruction) args.push(String(a).split('{instruction}').join(instruction));
     }
     if (!placed) args.push(...extraFlags);
     args.push(...extra);
@@ -215,7 +225,13 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
 
     let out = '', err = '', done = false, timer = null;
     const finish = fn => { if (done) return; done = true; clearTimeout(timer); signal && signal.removeEventListener('abort', onAbort); fn(); };
-    const onAbort = () => { plat.killTree(child); finish(() => reject(new ProviderError('cancelled', 'Stopped.'))); };
+    const onAbort = () => {
+      clearTimeout(timer);
+      const stopped = () => finish(() => reject(new ProviderError('cancelled', 'Stopped.')));
+      child.once('close', stopped);
+      plat.killTree(child);
+      timer = setTimeout(() => finish(() => reject(new ProviderError('stop_failed', 'Could not confirm the AI process stopped. Work is saved. Stop that process before continuing with another model.'))), 10000);
+    };
     if (signal) { if (signal.aborted) return onAbort(); signal.addEventListener('abort', onAbort); }
     // Stop only when the AI shows no sign of life for this long. Long builds and big tasks are fine.
     const secs = Number(p.timeoutSec) || 1800;
@@ -243,6 +259,12 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
       return act(n.replace(/^mcp__/, 'MCP '), JSON.stringify(i).slice(0, 120));
     };
     const handle = ev => {
+      if (done) return;
+      if (ev.type === 'rate_limit_event' && ev.rate_limit_info) {
+        const info = ev.rate_limit_info;
+        const report = parseQuotaJson({ ...info, label: info.rateLimitType || 'Plan usage' });
+        if (report.windows && report.windows.length) onActivity && onActivity({ tool: '_quota', report });
+      }
       if (streamKind === 'claude') {
         if (ev.session_id) gotSid(ev.session_id);
         if (ev.type === 'system' && ev.subtype === 'init') { S.model = ev.model || S.model; onActivity && onActivity({ tool: 'model', detail: S.model }); }
@@ -256,6 +278,7 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
             if (c.type === 'tool_use') claudeTool(c.name, c.input);
             if (c.type === 'thinking' && c.thinking) think(c.thinking);
           }
+          if (ev.message.usage) onActivity && onActivity({ tool: '_context', tokens: (ev.message.usage.input_tokens || 0) + (ev.message.usage.cache_read_input_tokens || 0) + (ev.message.usage.cache_creation_input_tokens || 0) + (ev.message.usage.output_tokens || 0) });
         } else if (ev.type === 'result') {
           S.final = typeof ev.result === 'string' ? ev.result : S.text;
           if (ev.is_error || (ev.subtype && ev.subtype !== 'success')) S.err = ev.result || ev.subtype;
@@ -278,6 +301,7 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
       }
     };
     child.stdout.on('data', d => {
+      if (done) return;
       arm();
       d = d.replace(ANSI_RE, '');
       if (!streamKind) { out += d; onDelta && onDelta(d); return; }
@@ -286,12 +310,13 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
         const line = S.buf.slice(0, i).trim(); S.buf = S.buf.slice(i + 1);
         if (!line) continue;
         let ev = null; if (line[0] === '{') { try { ev = JSON.parse(line); } catch (_) {} }
+        if (done) break;
         if (ev) handle(ev); else { out += line + '\n'; }
       }
     });
     child.stderr.on('data', d => { arm(); err += d.replace(ANSI_RE, ''); if (err.length > 20000) err = err.slice(-20000); });
     child.on('error', e => finish(() => reject(new ProviderError(e.code === 'ENOENT' ? 'missing' : 'error', `${p.name}: ${e.message}`))));
-    child.on('close', code => finish(() => {
+    child.on('close', code => { if (signal && signal.aborted) return finish(() => reject(new ProviderError('cancelled', 'Stopped.'))); finish(() => {
       if (streamKind && S.buf.trim()) { try { handle(JSON.parse(S.buf.trim())); } catch (_) { out += S.buf; } }
       if (streamKind && (S.final !== null || S.text || S.err)) {
         if (S.err) {
@@ -303,12 +328,11 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
         }
         const finalText = String(S.final !== null && S.final !== '' ? S.final : S.text).trim();
         if (!finalText) return reject(new ProviderError('error', cleanError(err) || 'The AI finished without an answer.'));
-        if (finalText.length < 400 && LIMIT_RE.test(finalText)) return reject(withReset(new ProviderError('limit', finalText), finalText));
         return resolve({ text: finalText, usage: S.usage, model: S.model, thoughts: S.thoughts.join('\n\n'), sid: S.sid });
       }
       const text = out.trim();
       if (code === 0 && text) {
-        if (text.length < 400 && LIMIT_RE.test(text)) return reject(withReset(new ProviderError('limit', text), text));
+        if (text.length < 400 && /^(?:error[: ]+)?(?:you(?:'ve| have) (?:hit|reached|exceeded) (?:your |the )?(?:usage |rate |token |request )?limit|(?:usage |rate |token |request )limit (?:has been )?(?:reached|exceeded)|quota (?:has been )?(?:exceeded|exhausted)|insufficient_quota|resource[_ ]exhausted|too many requests)/i.test(text)) return reject(withReset(new ProviderError('limit', text), text));
         if (text.length < 300 && AUTH_RE.test(text)) return reject(new ProviderError('auth', text));
         let sid = '';
         const m = `${text}\n${err}`.match(/--(?:conversation|resume)[= ]([A-Za-z0-9_-]{8,})/);
@@ -321,9 +345,12 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
       let msg = cleanError(err.trim() ? err : text) || `exited with code ${code}`;
       if (kind === 'model') msg = `The model "${model || 'default'}" isn't available for your account. Pick another model under the chat box. (${msg})`;
       reject(kind === 'limit' ? withReset(new ProviderError(kind, msg), all) : new ProviderError(kind, msg));
-    }));
+    }); });
     child.stdin.on('error', () => {});
-    if (pm === 'stdin') child.stdin.end(ctx.transcript, 'utf8'); else child.stdin.end();
+    if (images.length && streamKind === 'claude') {
+      const content = [{ type: 'text', text: ctx.transcript }, ...images.map(a => ({ type: 'image', source: { type: 'base64', media_type: a.mime, data: fs.readFileSync(a.path).toString('base64') } }))];
+      child.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n', 'utf8');
+    } else if (pm === 'stdin') child.stdin.end(ctx.transcript, 'utf8'); else child.stdin.end();
   });
 }
 
@@ -358,13 +385,20 @@ async function doFetch(url, opts, signal) {
 const needModel = p => { if (!p.model) throw new ProviderError('error', `Set a model for "${p.name}" in Settings.`); };
 const trimSlash = s => String(s || '').replace(/\/+$/, '');
 
+function apiMessages(ctx, type) {
+  return ctx.messages.map(m => {
+    const parts = ctx.sessionId ? attachments.apiParts(ctx.sessionId, m.attachments || [], type) : [];
+    return { role: m.role, content: parts.length ? [{ type: 'text', text: m.content }, ...parts] : m.content };
+  });
+}
+
 async function runOpenAI(p, ctx, { onDelta, signal, model }) {
   p = Object.assign({}, p, { model: model || p.model }); needModel(p);
   const headers = { 'Content-Type': 'application/json' };
   if (p.apiKey) headers.Authorization = `Bearer ${p.apiKey}`;
   if (/openrouter\.ai/.test(p.baseUrl)) { headers['HTTP-Referer'] = 'https://codidor.app'; headers['X-Title'] = 'Codidor'; }
   const res = await doFetch(`${trimSlash(p.baseUrl)}/chat/completions`, { method: 'POST', headers,
-    body: JSON.stringify({ model: p.model, stream: true, messages: [{ role: 'system', content: ctx.system }, ...ctx.messages] }) }, signal);
+    body: JSON.stringify({ model: p.model, stream: true, messages: [{ role: 'system', content: ctx.system }, ...apiMessages(ctx, 'openai')] }) }, signal);
   if (!res.ok) throw await httpError(res);
   let text = '';
   for await (const data of sseLines(res)) {
@@ -381,7 +415,7 @@ async function runAnthropic(p, ctx, { onDelta, signal, model }) {
   p = Object.assign({}, p, { model: model || p.model }); needModel(p); if (!p.apiKey) throw new ProviderError('auth', 'No API key set.');
   const res = await doFetch(`${trimSlash(p.baseUrl) || 'https://api.anthropic.com/v1'}/messages`, { method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': p.apiKey, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: p.model, max_tokens: Number(p.maxTokens) || 8192, stream: true, system: ctx.system, messages: ctx.messages }) }, signal);
+    body: JSON.stringify({ model: p.model, max_tokens: Number(p.maxTokens) || 8192, stream: true, system: ctx.system, messages: apiMessages(ctx, 'anthropic') }) }, signal);
   if (!res.ok) throw await httpError(res);
   let text = '';
   for await (const data of sseLines(res)) {
@@ -398,7 +432,7 @@ async function runGemini(p, ctx, { onDelta, signal, model }) {
   const res = await doFetch(`${base}/models/${encodeURIComponent(p.model)}:streamGenerateContent?alt=sse`, { method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': p.apiKey },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: ctx.system }] },
-      contents: ctx.messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })) }) }, signal);
+      contents: ctx.messages.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }, ...(ctx.sessionId ? attachments.apiParts(ctx.sessionId, m.attachments || [], 'gemini') : [])] })) }) }, signal);
   if (!res.ok) throw await httpError(res);
   let text = '';
   for await (const data of sseLines(res)) {

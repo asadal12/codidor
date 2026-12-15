@@ -50,6 +50,7 @@ function createSession(folder, providerId) {
 }
 function deleteSession(id) {
   const f = sessionFile(id); if (fs.existsSync(f)) fs.unlinkSync(f);
+  fs.rmSync(path.join(DATA, 'attachments', id), { recursive: true, force: true });
   fs.rmSync(path.join(WORK, id), { recursive: true, force: true });
 }
 function listSessions(folder) {

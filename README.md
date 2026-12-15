@@ -8,9 +8,11 @@ Codidor fixes that for me. It's a small code editor for Windows where all three 
 
 ## Download
 
-Get `Codidor-Setup-0.9.0.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
+**Windows:** get `Codidor-Setup-0.9.2.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
 
 The installer isn't code-signed yet, so Windows will probably show "Windows protected your PC". Click **More info** and then **Run anyway**.
+
+**Mac:** get the `.dmg` for your Mac from the same page (`arm64` for Apple silicon, `x64` for Intel) and drag Codidor to Applications. The app isn't signed or notarized, so macOS may say it can't be opened. Right-click it, choose **Open**, or run `xattr -cr /Applications/Codidor.app` once in the Terminal. The Mac build is new and I haven't been able to test it on a real Mac yet.
 
 ## Getting started
 
@@ -52,6 +54,10 @@ You can see every file it reads or edits and every command it runs while it work
 
 **Search.** Ctrl+Shift+F searches all files in your project, with match case, whole word, regex and file filters. Click a result to jump to that line. In the Chats view you can search all your chats, and Ctrl+F finds text inside the open chat. The **Chat** button at the top right (or Ctrl+Alt+B) hides the chat when you want the whole screen for code.
 
+**Handoff.** When an AI's plan is almost used up (98% by default, you can change the reserve in Settings), Codidor stops it, saves what it had done, writes a short checkpoint and carries on with the next AI. Percentages only count when the provider reports them clearly, and some providers don't, so a single long request can still run into the limit first. You can also switch yourself in the middle of a task with **Switch now**, and choose **Compact handoff** or **Full chat** for how much the next AI gets.
+
+**Files and photos.** Click **+ Files**, drop files on the chat box or paste a screenshot. Up to 10 files per message, 20 MB each. Images go to the AIs that can see them, text files are sent as text.
+
 **Projects.** A project is a folder plus a few instructions and files that every AI gets with every message, like "we use pnpm, tests are in Vitest". It works like a CLAUDE.md that ChatGPT and Gemini also read.
 
 **Agents.** Save roles like Code Reviewer or Test Writer, each with its own instructions, AI and model. You can also pick a few of them as a team: they work at the same time on different AIs, then read each other's notes and can answer, correct or ask each other something (with @Name) for a few rounds. When nobody has anything to add, the lead puts it all together. Agents are plain `.md` files in `.codidor/agents/`, so you can commit them with your code. You can import existing Claude Code agents or any Markdown file.
@@ -78,7 +84,7 @@ There is also a light theme.
 ## Things to know
 
 - This is an early version and I'm building it on my own. Expect rough edges and please open an issue when something breaks.
-- Only Windows has an installer for now. The code should work on macOS and Linux, but I haven't built or tested it there.
+- Windows has been tested the most. The Mac build is made automatically on GitHub and is untested on real hardware. Linux has no installer yet.
 - When an AI takes over, it gets the conversation as text. It doesn't see the other AI's hidden reasoning, only what was actually said.
 - An AI tool that's out of date can cause strange model errors. Codidor shows an **Update** button when it notices this.
 - If you don't have a subscription, you can add API keys (Anthropic, OpenAI, Gemini, OpenRouter) or a local Ollama model in Settings.
@@ -91,13 +97,15 @@ You need Node.js 22.
 npm install
 npm start            # run it
 npm run dist:win     # build the Windows installer (on Windows)
+npm run dist:mac     # build the .dmg (on a Mac)
+npm test             # run the tests
 ```
 
 The code is in `src/`. `main.js` is the app window, `core/` handles the AIs and the shared conversation, and `renderer/` is the interface.
 
 ## Plans
 
-- macOS and Linux builds
+- Linux build
 - automatic updates
 - a code-signed installer
 - a diff view to accept or undo what the AI changed

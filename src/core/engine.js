@@ -4,6 +4,8 @@ const path = require('path');
 const fs = require('fs');
 const store = require('./store');
 const crypto = require('crypto');
+const handoffs = require('./handoff');
+const attachments = require('./attachments');
 const mcp = require('./mcp');
 const plugins = require('./plugins');
 const { runProvider, buildContext, buildDelta, systemText, usable, ProviderError } = require('./providers');
@@ -106,98 +108,184 @@ function newSince(session, lastId) {
  * Ask one AI, and switch to the next one when it can't answer.
  * seen: per-chat map of each AI's saved session. When an AI answers again, it only gets what is new.
  */
-async function runWithFailover(session, startId, { emit, signal, extraUser, ctxOpts, overrides, seen }) {
+const transfers = new Map();
+function handoff(sessionId, request) {
+  const fn = transfers.get(sessionId);
+  if (!fn) throw new Error('No model is currently working in this chat.');
   const cfg = store.loadConfig();
-  const tried = new Set(); const notices = []; const attempts = []; const freshRetry = new Set(); const noted = new Set();
+  const target = cfg.providers.find(p => p.id === request.providerId && p.enabled);
+  if (!target) throw new Error('Choose an enabled AI first.');
+  fn({ ...request, reason: 'Manual model switch' });
+  return true;
+}
+
+async function checkpoint(session, p, reason, signal, emit) {
+  const last = [...session.messages].reverse().find(m => m.role === 'assistant' && !m.error);
+  if (!last) return;
+  if (session.handoff && session.handoff.afterId === last.id) return;
+  let text = handoffs.fallback(session, reason), generated = false;
+  emit({ type: 'info', text: 'Saving task, progress, files, decisions and remaining work for the next model.' });
+  const ac = new AbortController();
+  const stop = () => ac.abort();
+  signal.addEventListener('abort', stop, { once: true });
+  const timer = setTimeout(stop, 20000);
+  try {
+    if (signal.aborted) throw new Error('Stopped');
+    const prompt = 'Write a concise handoff for another model continuing this task. Include: task and user constraints, completed work with evidence, current activity, files changed, decisions, tests and results, unfinished commands, blockers and exact next steps. Separate attempted from verified work. Do not invent completion percentages. Preserve corrections and important exact names. Do not do the task or use tools. Under 1500 words.\n\n' + handoffs.source(session);
+    const c = { system: 'You summarize recorded work for a model handoff. Do not use any tools.', messages: [{ role: 'user', content: prompt }], transcript: prompt, chars: prompt.length };
+    if (isClaudeCode(p)) c.toolArgs = ['--tools', ''];
+    const r = await runOne(p, c, { signal: ac.signal, mode: 'ask', cwd: session.folder || store.scratch(session.id), scratchDir: store.scratch(session.id) }, null);
+    if (r.text && r.text.trim()) { text = r.text.slice(0, 12000); generated = true; }
+  } catch (_) { /* A hard limit or offline AI still leaves a useful recorded checkpoint. */ }
+  finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
+  session.handoff = { text, afterId: last.id, at: Date.now(), providerId: p.id, reason, generated };
+  store.saveSession(session);
+  emit({ type: 'handoff', checkpoint: session.handoff });
+}
+
+async function runWithFailover(session, startId, { emit, signal = new AbortController().signal, extraUser, ctxOpts, overrides, seen }) {
+  const cfg = store.loadConfig(), tried = new Set(), notices = [], attempts = [], freshRetry = new Set(), noted = new Set();
   let p = providerById(cfg, startId) || pickNext(cfg, tried);
-  if (p && cfg.autoSwitch && isCooling(p.id)) {
-    tried.add(p.id);
-    const next = pickNext(cfg, tried);
-    if (next) { const n = { text: `${p.name} is still out of usage, so ${next.name} answered instead.`, kind: 'limit' }; notices.push(n); emit({ type: 'switch', ...n, to: next.id }); p = next; }
-  }
   const folder = ctxOpts.folder && fs.existsSync(ctxOpts.folder) ? ctxOpts.folder : null;
-  const keyOf = id => (ctxOpts.seenKey ? ctxOpts.seenKey(id) : id);
+  let contextMode = (ctxOpts.contextMode || session.contextMode) === 'full' ? 'full' : 'compact';
+  const keyOf = id => ctxOpts.seenKey ? ctxOpts.seenKey(id) : id;
   while (p) {
+    if (signal.aborted) throw new ProviderError('cancelled', 'Stopped.');
     tried.add(p.id);
-    if (overrides && overrides[p.id]) p = Object.assign({}, p, overrides[p.id]);
-    emit({ type: 'start', providerId: p.id, name: p.name, color: p.color });
-    let got = false, ctx = null;
-    const key = keyOf(p.id);
-    // Everything this AI has produced so far, so a Stop keeps it instead of throwing it away.
-    const part = { text: '', thoughts: [], sid: '', model: '' };
-    const activity = [];
+    if (overrides && overrides[p.id]) p = { ...p, ...overrides[p.id] };
+    const key = keyOf(p.id), part = { text: '', thoughts: [], sid: '', model: await models.resolveModel(p) }, activity = [];
     const scratchDir = store.scratch(session.id + (ctxOpts.scratchKey ? '-' + ctxOpts.scratchKey : ''));
-    // Plugins, skills and MCP servers for this AI.
+    fs.mkdirSync(scratchDir, { recursive: true });
     const tx = toolsFor(p, folder, ctxOpts.mode || 'ask', scratchDir);
     for (const n of tx.notes) if (!noted.has(n)) { noted.add(n); emit({ type: 'info', text: n }); }
     const extraSystem = [ctxOpts.extraSystem, tx.system].filter(Boolean).join('\n\n');
     const sys = systemText(p, { folder, extraSystem });
+    const ac = new AbortController(); let transfer = null, ctx = null, full = 0, polling = false, quotaTimer = null;
+    const stop = () => ac.abort(); signal.addEventListener('abort', stop, { once: true });
+    const request = r => { if (!transfer && !signal.aborted) { transfer = r; ac.abort(); } };
+    if (!ctxOpts.scratchKey) transfers.set(session.id, request);
+    const threshold = Math.min(20, Math.max(1, Number(cfg.handoffRemainingPercent) || 2));
+    const quota = report => {
+      const w = handoffs.quotaReason(report, threshold, part.model);
+      if (w && cfg.proactiveHandoff !== false) request({ reason: `${w.label || 'Plan usage'} has ${Math.max(0, 100 - w.usedPercent).toFixed(1)}% remaining`, resetAt: w.resetsAt });
+      if (report && report.windows && report.windows.length) emit({ type: 'quota', windows: report.windows });
+    };
+    const poll = async () => {
+      if (polling || ac.signal.aborted || cfg.proactiveHandoff === false) return;
+      polling = true;
+      try { const report = await usage.liveFor(p); if (!ac.signal.aborted) quota(report); } catch (_) {} finally { polling = false; }
+    };
+    const preserve = reason => {
+      if (!part.text.trim() && !part.thoughts.length && !activity.length) return null;
+      const msg = { id: store.newId(), role: 'assistant', stopped: true, handoff: true, content: part.text.trim(), thoughts: part.thoughts.join('\n\n'), activity: [...activity], providerId: p.id, providerName: p.name, model: part.model, at: Date.now(), mode: ctxOpts.mode, stopReason: reason };
+      session.messages.push(msg); store.saveSession(session); emit({ type: 'session', session }); return msg;
+    };
+    emit({ type: 'start', providerId: p.id, name: p.name, color: p.color });
     try {
       const saved = seen && seen[key];
-      const fresh = Object.assign({}, ctxOpts, { folder, extraSystem, extraUser: ctxOpts.extraUserFresh !== undefined ? ctxOpts.extraUserFresh : extraUser });
-      if (seen && !freshRetry.has(p.id) && resumable(cfg, p, saved, sys, folder)) {
-        const news = ctxOpts.newMessages ? ctxOpts.newMessages(saved) : newSince(session, saved.lastId);
-        if (news) ctx = Object.assign(buildDelta(news, p, Object.assign({}, ctxOpts, { folder, extraSystem, extraUser })), { resume: saved.sid });
+      const fresh = { ...ctxOpts, folder, extraSystem, sessionId: session.id, contextMode, extraUser: ctxOpts.extraUserFresh !== undefined ? ctxOpts.extraUserFresh : extraUser };
+      const canResume = !freshRetry.has(p.id) && resumable(cfg, p, saved, sys, folder) && saved.model === part.model && saved.contextMode === contextMode;
+      const previous = [...session.messages].reverse().find(m => m.role === 'assistant' && !m.error);
+      if (!canResume && previous && contextMode === 'compact' && !ctxOpts.scratchKey) {
+        const outgoing = providerById(cfg, previous.providerId) || p;
+        await checkpoint(session, { ...outgoing, model: previous.model || outgoing.model }, 'Continuing with compact context', signal, emit);
       }
-      if (!ctx) ctx = buildContext(session, p, fresh);
+      if (canResume) {
+        const news = ctxOpts.newMessages ? ctxOpts.newMessages(saved) : newSince(session, saved.lastId);
+        if (news) ctx = { ...buildDelta(news, p, { ...fresh, extraUser }), resume: saved.sid };
+      }
+      const fullSession = { ...session, summary: null };
+      // Full size is an estimate of transmitted text, not the provider's billed usage.
+      full = buildContext(fullSession, { ...p, maxContextChars: Number.MAX_SAFE_INTEGER }, { ...fresh, contextMode: undefined }).chars;
+      if (!ctx) ctx = buildContext(handoffs.view(session, contextMode), p, fresh);
+      if (contextMode === 'compact' && session.handoff && !ctx.resume) {
+        // Binary references and text files remain available even when old messages are summarized.
+        const oldFiles = session.messages.flatMap(m => m.attachments || []);
+        const have = new Set(ctx.attachments.map(a => a.id));
+        const missing = oldFiles.filter(a => !have.has(a.id) && have.add(a.id));
+        ctx.attachments.push(...missing);
+        if (ctx.messages[0]) ctx.messages[0].attachments = [...(ctx.messages[0].attachments || []), ...missing];
+        const notes = missing.map(a => attachments.note(session.id, a, p.type === 'cli')).join('\n\n');
+        if (notes) { ctx.transcript += '\n\n' + notes; ctx.messages[0].content += '\n\n' + notes; ctx.chars = ctx.transcript.length; }
+      }
       ctx.toolArgs = tx.args;
-      const full = ctx.resume ? buildContext(session, p, fresh).chars : ctx.chars;
-      part.model = await models.resolveModel(p);
       emit({ type: 'model', model: part.model, effort: p.effort || '' });
-      emit({ type: 'context', sent: ctx.chars, full, resumed: !!ctx.resume });
+      emit({ type: 'context', sent: ctx.chars, full, resumed: !!ctx.resume, compact: contextMode === 'compact' && !!session.handoff && !ctx.resume });
+      if (isCooling(p.id) && cfg.autoSwitch) request({ reason: 'This AI is waiting for its usage to reset', resetAt: cooldowns[p.id] });
+      if (!ac.signal.aborted) { await poll(); quotaTimer = setInterval(poll, 30000); }
+      if (ac.signal.aborted) throw new ProviderError('cancelled', 'Stopped.');
       const r = await runOne(p, ctx, {
+        signal: ac.signal, mode: ctxOpts.mode || 'ask', cwd: folder || scratchDir, scratchDir,
         onActivity: a => {
+          if (a.tool === '_quota') { quota(a.report); return; }
+          // Per-request input/cache token counts do not measure remaining plan usage.
+          if (a.tool === '_context') return;
           if (a.tool === 'model') { part.model = a.detail; emit({ type: 'model', model: a.detail, effort: p.effort || '' }); return; }
           if (a.tool === '_thought') { part.thoughts.push(a.text); return; }
           if (a.tool === '_sid') { part.sid = a.sid; return; }
           if (a.tool === '_end') { emit({ type: 'stepEnd', ok: a.ok, code: a.code }); return; }
           if (activity.length < 300) activity.push(a); emit({ type: 'activity', ...a });
         },
-        signal, mode: ctxOpts.mode || 'ask',
-        cwd: folder || scratchDir,
-        scratchDir,
-        onDelta: d => { got = true; part.text += d; emit({ type: 'delta', text: d }); }
+        onDelta: d => { part.text += d; emit({ type: 'delta', text: d }); }
       }, emit);
+      if (transfer) throw new ProviderError('cancelled', 'Handoff requested.');
       delete cooldowns[p.id];
       if (seen) {
-        if (r.sid && ctxOpts.lastIdAfter) seen[key] = { sid: r.sid, sys: hash(sys), folder, lastId: ctxOpts.lastIdAfter, at: Date.now() };
+        if (r.sid && ctxOpts.lastIdAfter) seen[key] = { sid: r.sid, sys: hash(sys), folder, lastId: ctxOpts.lastIdAfter, model: part.model, contextMode, at: Date.now() };
         else delete seen[key];
       }
-      usage.record({ providerId: p.id, model: r.model, inChars: ctx.transcript.length, outChars: r.text.length, ok: true, tokens: r.usage });
-      return { provider: p, text: r.text, thoughts: r.thoughts || '', model: r.model, effort: r.effort, notices, activity, ctxInfo: { sent: ctx.chars, full, resumed: !!ctx.resume } };
+      usage.record({ providerId: p.id, model: r.model, inChars: ctx.chars, outChars: r.text.length, ok: true, tokens: r.usage });
+      return { provider: p, text: r.text, thoughts: r.thoughts || '', model: r.model, effort: r.effort, notices, activity, ctxInfo: { sent: ctx.chars, full, resumed: !!ctx.resume, compact: contextMode === 'compact' && !!session.handoff && !ctx.resume } };
     } catch (e) {
-      if ((signal && signal.aborted) || e.kind === 'cancelled') {
+      if (signal.aborted || (e.kind === 'cancelled' && !transfer)) {
         const err = new ProviderError('cancelled', 'Stopped.');
-        err.partial = { provider: p, text: part.text.trim(), thoughts: part.thoughts.join('\n\n'), activity, model: part.model,
-          ctxInfo: ctx ? { sent: ctx.chars, resumed: !!ctx.resume } : undefined,
-          // The AI's own session already holds the work, so the next message can continue it.
-          seen: part.sid && seen ? { key, entry: { sid: part.sid, sys: hash(sys), folder, at: Date.now() } } : null };
+        err.partial = { provider: p, text: part.text.trim(), thoughts: part.thoughts.join('\n\n'), activity, model: part.model, ctxInfo: ctx ? { sent: ctx.chars, resumed: !!ctx.resume } : undefined,
+          seen: part.sid && seen ? { key, entry: { sid: part.sid, sys: hash(sys), folder, model: part.model, contextMode, at: Date.now() } } : null };
         throw err;
       }
       const kind = e.kind || 'error';
       if (seen) delete seen[key];
-      if (ctx && ctx.resume && FRESH_ON.has(kind) && !freshRetry.has(p.id)) {
-        // Its saved session couldn't be continued (expired or deleted): send the whole chat instead.
-        freshRetry.add(p.id); if (got) emit({ type: 'reset' });
-        emit({ type: 'info', text: `${p.name} couldn't continue its session, so it gets the whole chat this time.` });
-        p = providerById(cfg, p.id); continue;
+      if (!transfer && ctx && ctx.resume && FRESH_ON.has(kind) && !freshRetry.has(p.id) && !part.text && !activity.length) {
+        freshRetry.add(p.id); emit({ type: 'info', text: `${p.name} could not resume. Rebuilding the selected chat context.` }); p = providerById(cfg, p.id); continue;
       }
-      attempts.push(`${p.name}: ${shortMsg(e.message)}`);
-      if (kind === 'limit') cooldowns[p.id] = e.resetAt && e.resetAt > Date.now() ? e.resetAt : Date.now() + (Number(cfg.cooldownMinutes) || 60) * 60000;
-      usage.record({ providerId: p.id, model: p.model, inChars: 0, outChars: 0, ok: false, kind, resetAt: e.resetAt });
-      if (got) emit({ type: 'reset' });
-      const next = cfg.autoSwitch ? pickNext(cfg, tried) : null;
-      if (!next) { const err = new ProviderError(kind, attempts.join('\n')); err.providerName = p.name; throw err; }
-      const n = { text: `${p.name} ${KIND_TEXT[kind] || 'failed'} → switched to ${next.name}. (${shortMsg(e.message).slice(0, 160)})`, kind, pid: p.id };
+      preserve(transfer ? transfer.reason : `${p.name}: ${e.message}`);
+      if (kind === 'stop_failed') {
+        const last = [...session.messages].reverse().find(m => m.role === 'assistant' && !m.error);
+        if (last) session.handoff = { text: handoffs.fallback(session, e.message), afterId: last.id, at: Date.now(), providerId: p.id, reason: e.message, generated: false };
+        store.saveSession(session); throw new ProviderError('paused', e.message);
+      }
+      if (transfer || kind === 'limit') {
+        if (!transfer || (!transfer.providerId && !transfer.context)) cooldowns[p.id] = (transfer && transfer.resetAt) || e.resetAt || Date.now() + (Number(cfg.cooldownMinutes) || 60) * 60000;
+      }
+      attempts.push(`${p.name}: ${transfer ? transfer.reason : shortMsg(e.message)}`);
+      if (transfer && transfer.providerId) {
+        contextMode = transfer.contextMode === 'full' ? 'full' : 'compact';
+        session.contextMode = contextMode; store.saveSession(session);
+        if (overrides) overrides[transfer.providerId] = { model: transfer.model || '', effort: transfer.effort || '' };
+        freshRetry.add(transfer.providerId);
+      }
+      const next = transfer && transfer.providerId ? providerById(cfg, transfer.providerId) : cfg.autoSwitch && kind !== 'context' ? pickNext(cfg, tried) : null;
+      // Always persist a checkpoint at a limit, even if all other AIs are unavailable.
+      if (contextMode === 'compact' || transfer || kind === 'limit') await checkpoint(session, p, transfer ? transfer.reason : e.message, signal, emit);
+      if (signal.aborted) throw new ProviderError('cancelled', 'Stopped.');
+      if (!next) {
+        const err = new ProviderError(transfer ? 'paused' : kind, transfer ? `Work saved. ${transfer.reason}. Choose another AI and send Continue when ready.` : attempts.join('\n'));
+        err.providerName = p.name; throw err;
+      }
+      const n = { text: `${p.name}: ${transfer ? transfer.reason : KIND_TEXT[kind] || 'failed'}. Work saved, continuing with ${next.name} using ${contextMode === 'full' ? 'the full chat' : 'a compact handoff'}.`, kind: 'handoff', pid: p.id };
       notices.push(n); emit({ type: 'switch', ...n, to: next.id });
       p = next;
+    } finally {
+      clearInterval(quotaTimer); ac.abort(); signal.removeEventListener('abort', stop);
+      if (!ctxOpts.scratchKey && transfers.get(session.id) === request) transfers.delete(session.id);
     }
   }
   throw new ProviderError('error', 'No AI is enabled. Open AI accounts or Settings and enable at least one.');
 }
 
+
 /** Send a message (or regenerate). emit(ev) streams progress. Resolves with the saved session. */
-async function send({ sessionId, content, providerId, retry, mode, activeFile, selection, model, effort, agentId, team }, emit) {
+async function send({ sessionId, content, providerId, retry, mode, activeFile, selection, model, effort, agentId, team, attachmentIds, contextMode }, emit) {
   let session = store.getSession(sessionId);
   if (!session) throw new Error('Chat not found');
   if (running.has(sessionId)) throw new Error('This chat is still waiting for an answer.');
@@ -208,15 +296,18 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
     if (!session.messages.length) throw new Error('Nothing to regenerate.');
   } else {
     content = String(content || '').trim();
-    if (!content) throw new Error('Empty message');
+    const files = attachments.resolve(sessionId, attachmentIds || []);
+    if (!content && !files.length) throw new Error('Empty message');
+    if (!content) content = 'Please examine the attached files.';
     // "/name args": a command from a plugin or from Claude Code's commands folders. Every AI gets the expanded prompt.
     let command;
     if (content.startsWith('/')) {
       try { ext(); const x = plugins.expand(content, session.folder); if (x) { command = content; content = x.prompt; } } catch (e) { throw new Error(`The command couldn't be read: ${e.message}`); }
     }
-    session.messages.push({ id: store.newId(), role: 'user', content, command, at: Date.now(), mode, file: activeFile || undefined, agentId: agentId || undefined, team: team && team.length ? team : undefined });
+    session.messages.push({ id: store.newId(), role: 'user', content, command, attachments: files.length ? files : undefined, at: Date.now(), mode, file: activeFile || undefined, agentId: agentId || undefined, team: team && team.length ? team : undefined });
     if (session.title === 'New chat') session.title = (command || content).replace(/\s+/g, ' ').slice(0, 60);
   }
+  session.contextMode = contextMode === 'full' ? 'full' : contextMode === 'compact' ? 'compact' : session.contextMode || cfg.handoffContext || 'compact';
   session.providerId = providerId;
   session.seen = session.seen || {};
   store.saveSession(session);
@@ -245,7 +336,7 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
     }
     const replyId = store.newId();
     const r = await runWithFailover(session, providerId, { emit, signal: ac.signal, overrides, seen: session.seen,
-      ctxOpts: { folder: session.folder, activeFile, selection, mode, extraSystem: extraSystem.trim(), turnExtra, lastIdAfter: replyId } });
+      ctxOpts: { contextMode: session.contextMode, folder: session.folder, activeFile, selection, mode, extraSystem: extraSystem.trim(), turnExtra, lastIdAfter: replyId } });
     const notices = r.notices.map(n => ({ id: store.newId(), role: 'notice', content: n.text, kind: n.kind, pid: n.pid, at: Date.now() }));
     const msg = { id: replyId, role: 'assistant', content: r.text, thoughts: r.thoughts || undefined, providerId: r.provider.id, providerName: r.provider.name, model: r.model || undefined, effort: r.effort || undefined, activity: r.activity && r.activity.length ? r.activity : undefined, ctx: r.ctxInfo, mode, agentName: agent ? agent.name : undefined, agentColor: agent ? agent.color : undefined, at: Date.now() };
     const saved = finalize([...subMsgs, ...notices, msg], { providerId: r.provider.id });
@@ -261,9 +352,10 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
         out.push({ id: store.newId(), role: 'assistant', stopped: true, content: pt.text, thoughts: pt.thoughts || undefined, providerId: pt.provider.id, providerName: pt.provider.name, model: pt.model || undefined, effort: pt.provider.effort || undefined, activity: pt.activity.length ? pt.activity : undefined, ctx: pt.ctxInfo, mode, at: Date.now() });
         if (pt.seen) session.seen[pt.seen.key] = Object.assign(pt.seen.entry, { lastId: userMsg.id });
       } else out.push({ id: store.newId(), role: 'notice', content: 'Stopped.', at: Date.now() });
-    } else out.push({ id: store.newId(), role: 'assistant', error: true, kind: e.kind, content: e.message, providerName: e.providerName || 'AI', at: Date.now() });
+    } else if (e.kind === 'paused') out.push({ id: store.newId(), role: 'notice', kind: 'handoff', content: e.message, at: Date.now() });
+    else out.push({ id: store.newId(), role: 'assistant', error: true, kind: e.kind, content: e.message, providerName: e.providerName || 'AI', at: Date.now() });
     const saved = finalize(out);
-    emit({ type: 'done', session: saved, cooldowns: activeCooldowns(), error: cancelled ? null : e.message });
+    emit({ type: 'done', session: saved, cooldowns: activeCooldowns(), error: cancelled || e.kind === 'paused' ? null : e.message });
     return saved;
   } finally { running.delete(sessionId); }
 }
@@ -390,4 +482,4 @@ async function oneShot(providerId, prompt, { model, effort, folder } = {}) {
   return { text: r.text, provider: r.provider.name };
 }
 
-module.exports = { oneShot, send, cancel, compact, test, activeCooldowns, clearCooldowns, isRunning: id => running.has(id) };
+module.exports = { handoff, oneShot, send, cancel, compact, test, activeCooldowns, clearCooldowns, isRunning: id => running.has(id) };

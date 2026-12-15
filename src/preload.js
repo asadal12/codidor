@@ -20,12 +20,13 @@ contextBridge.exposeInMainWorld('codi', {
   },
   ai: {
     state: inv('ai:state'), saveConfig: inv('ai:saveConfig'), resetConfig: inv('ai:resetConfig'), clearCooldowns: inv('ai:clearCooldowns'),
-    send: inv('ai:send'), models: inv('ai:models'), cancel: inv('ai:cancel'), compact: inv('ai:compact'), test: inv('ai:test'), onEvent: on('ai:event')
+    handoff: inv('ai:handoff'), send: inv('ai:send'), models: inv('ai:models'), cancel: inv('ai:cancel'), compact: inv('ai:compact'), test: inv('ai:test'), onEvent: on('ai:event')
   },
   mcp: { list: inv('mcp:list'), save: inv('mcp:save'), remove: inv('mcp:remove'), meta: inv('mcp:meta'), test: inv('mcp:test'), parse: inv('mcp:parse'), scan: inv('mcp:scan'), import: inv('mcp:import') },
   plugins: { state: inv('plugins:state'), catalog: inv('plugins:catalog'), addMarketplace: inv('plugins:addMarketplace'), updateMarketplace: inv('plugins:updateMarketplace'), removeMarketplace: inv('plugins:removeMarketplace'),
     install: inv('plugins:install'), update: inv('plugins:update'), uninstall: inv('plugins:uninstall'), enable: inv('plugins:enable'), addLocal: inv('plugins:addLocal'), commands: inv('plugins:commands'),
     onChanged: on('plugins:changed') },
+  attachments: { pick: inv('attachments:pick'), add: inv('attachments:add'), open: inv('attachments:open') },
   chats: { list: inv('chats:list'), get: inv('chats:get'), create: inv('chats:create'), patch: inv('chats:patch'), remove: inv('chats:delete'), search: inv('chats:search') },
   state: { get: inv('state:get'), set: inv('state:set') },
   acc: { info: inv('acc:info'), status: inv('acc:status'), statusOne: inv('acc:statusOne'), steps: inv('acc:steps'),

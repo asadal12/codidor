@@ -8,6 +8,7 @@ const { pathToFileURL } = require('url');
 const plat = require('./core/platform');
 const store = require('./core/store');
 const engine = require('./core/engine');
+const attachments = require('./core/attachments');
 const accounts = require('./core/accounts');
 const models = require('./core/models');
 const agents = require('./core/agents');
@@ -18,6 +19,10 @@ const projects = require('./core/projects');
 let pty = null;
 try { pty = require('node-pty'); } catch (e) { console.error('Terminal unavailable:', e.message); }
 
+if (process.env.CODIDOR_DATA) {
+  const profile = path.resolve(process.env.CODIDOR_DATA, '..', 'electron-profile');
+  fs.mkdirSync(profile, { recursive: true }); app.setPath('userData', profile);
+}
 const APP_ROOT = app.getAppPath();
 const MASK = '••••••••';
 let win = null;
@@ -219,6 +224,13 @@ ipcMain.handle('ai:saveConfig', (_e, body) => {
 ipcMain.handle('ai:resetConfig', () => { const { defaultConfig } = require('./core/defaults'); const d = defaultConfig(); store.saveConfig(d); return maskConfig(d); });
 ipcMain.handle('ai:clearCooldowns', () => { engine.clearCooldowns(); return {}; });
 ipcMain.handle('ai:send', (_e, args) => engine.send(args, ev => send('ai:event', { sessionId: args.sessionId, ev })).catch(e => { throw new Error(e.message); }));
+ipcMain.handle('ai:handoff', (_e, id, request) => engine.handoff(id, request));
+ipcMain.handle('attachments:add', (_e, id, files) => attachments.add(id, files));
+ipcMain.handle('attachments:pick', async (_e, id) => {
+  const r = await dialog.showOpenDialog(win, { title: 'Attach photos or files', properties: ['openFile', 'multiSelections'] });
+  return r.canceled ? [] : attachments.add(id, r.filePaths.map(p => ({ path: p })));
+});
+ipcMain.handle('attachments:open', (_e, id, fileId) => { shell.showItemInFolder(attachments.filePath(id, fileId)); return true; });
 ipcMain.handle('ai:cancel', (_e, id) => { engine.cancel(id); return true; });
 ipcMain.handle('ai:compact', (_e, id) => engine.compact(id));
 ipcMain.handle('ai:test', (_e, id) => engine.test(id));
@@ -230,6 +242,7 @@ ipcMain.handle('chats:patch', (_e, id, patch) => {
   const s = store.getSession(id); if (!s) throw new Error('Not found');
   if (typeof patch.title === 'string' && patch.title.trim()) s.title = patch.title.trim().slice(0, 100);
   if (typeof patch.providerId === 'string') s.providerId = patch.providerId;
+  if (patch.contextMode === 'compact' || patch.contextMode === 'full') s.contextMode = patch.contextMode;
   if (patch.clearSummary) s.summary = null;
   return store.saveSession(s);
 });
@@ -344,6 +357,14 @@ app.whenReady().then(async () => {
   await plat.refreshPath();
   protocol.handle('codidor', req => {
     const u = new URL(req.url);
+    if (u.hostname === 'attachment') {
+      try {
+        const [sid, id] = u.pathname.slice(1).split('/');
+        const a = attachments.resolve(sid, [id])[0];
+        if (a.kind !== 'image') return new Response('Preview unavailable', { status: 415 });
+        return new Response(fs.readFileSync(attachments.filePath(sid, id)), { headers: { 'Content-Type': a.mime, 'X-Content-Type-Options': 'nosniff' } });
+      } catch (_) { return new Response('Attachment not found', { status: 404 }); }
+    }
     const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
     const file = path.normalize(path.join(APP_ROOT, rel));
     if (!file.startsWith(path.normalize(APP_ROOT))) return new Response('Forbidden', { status: 403 });

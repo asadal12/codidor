@@ -673,3 +673,20 @@ body.mac .tb-right { padding-right: 10px; }
 .linkbtn { background: none; border: none; padding: 0; font-size: 12px; color: var(--muted); }
 .linkbtn:hover:not(:disabled) { background: none; color: var(--text); text-decoration: underline; }
 .plg-name { white-space: normal; word-break: break-word; } .plg-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Chat attachments and model handoffs. */
+.attachment-tray:empty, .attachment-list:empty { display: none; }
+.attachment-list { display:flex; flex-wrap:wrap; gap:8px; padding:8px 0; }
+.attachment-tray { padding:0 12px; max-height:190px; overflow:auto; }
+.attachment-card { display:flex; align-items:center; gap:8px; border:1px solid var(--line); background:var(--panel); border-radius:10px; padding:6px; max-width:240px; min-width:140px; }
+.attachment-card img { width:48px; height:48px; object-fit:cover; border-radius:6px; }
+.attachment-name { display:block; min-width:0; text-align:left; overflow-wrap:anywhere; background:transparent; border:0; padding:2px; font-size:12px; }
+.attachment-name small { display:block; color:var(--muted); font-size:10px; }
+.file-symbol { padding:8px; font:10px var(--mono); color:var(--accent); }
+.compose-card.file-drop { outline:2px solid var(--accent); outline-offset:3px; }
+.context-choice { display:flex; align-items:center; gap:5px; font-size:11px; color:var(--muted); }
+.context-choice select { max-width:145px; padding:4px; font-size:11px; }
+.checkpoint { margin:12px 20px; padding:12px; border:1px solid var(--line); border-left:3px solid var(--accent); border-radius:8px; font-size:12px; }
+.checkpoint summary { cursor:pointer; font-weight:600; }
+.checkpoint .body { max-height:340px; overflow:auto; padding-top:10px; white-space:normal; }
+#btnHandoff { color:var(--accent); border:1px solid var(--accent); }
+#quotaStatus { white-space:nowrap; }

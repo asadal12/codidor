@@ -111,14 +111,20 @@ function parseQuotaText(text) {
 /** Read quota buckets out of any JSON shape: snake_case or camelCase, fractions or percents, used or remaining. */
 function parseQuotaJson(j) {
   const norm = k => String(k).toLowerCase().replace(/[^a-z]/g, '');
-  const USED = ['usedpercent', 'percentused', 'usedpct', 'utilization', 'usedfraction', 'usage', 'usagepercent'];
+  const USED = ['usedpercent', 'usedpercentage', 'percentused', 'usedpct', 'usedfraction', 'utilization', 'usage', 'usagepercent'];
   const LEFT = ['remainingfraction', 'remainingpercent', 'percentremaining', 'remainingpct', 'remaining', 'quotaremaining', 'fractionremaining', 'left'];
   const RESET_AT = ['resettime', 'resetat', 'resetsat', 'reset', 'resetsattime', 'nextreset'];
   const RESET_IN = ['resetinseconds', 'resetsinseconds', 'secondsuntilreset', 'resetin'];
   const NAME = ['displayname', 'modelname', 'model', 'modelid', 'name', 'label', 'window', 'tier', 'id'];
-  const asPct = v => {
-    if (typeof v === 'string') { const m = v.match(/-?\d+(\.\d+)?/); if (!m) return null; const n = Number(m[0]); return /%/.test(v) ? n : (n <= 1 ? n * 100 : n); }
-    if (typeof v !== 'number' || !isFinite(v)) return null; return v <= 1 ? v * 100 : v;
+  const asPct = (v, key) => {
+    const explicitPercent = typeof v === 'string' && /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*%\s*$/.test(v);
+    if (typeof v !== 'number' && !(typeof v === 'string' && /^\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)\s*%?\s*$/.test(v))) return null;
+    const n = typeof v === 'number' ? v : Number(v.replace('%', '').trim());
+    if (!Number.isFinite(n) || n < 0) return null;
+    if (explicitPercent || /percent|pct/.test(key)) return n <= 100 ? n : null;
+    if (/fraction/.test(key)) return n <= 1 ? n * 100 : null;
+    // Bare utilization/usage/remaining values have no reliable unit.
+    return null;
   };
   const windows = [];
   const pretty = s => String(s).replace(/[_-]+/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
@@ -127,15 +133,15 @@ function parseQuotaJson(j) {
     if (Array.isArray(o)) return o.forEach(x => walk(x, keyName));
     const ent = Object.entries(o); const by = {}; for (const [k, v] of ent) by[norm(k)] = v;
     let used = null;
-    for (const k of USED) if (by[k] !== undefined && typeof by[k] !== 'object') { used = asPct(by[k]); break; }
-    if (used === null) for (const k of LEFT) if (by[k] !== undefined && typeof by[k] !== 'object') { const l = asPct(by[k]); if (l !== null) used = 100 - l; break; }
-    if (used === null && typeof by.used === 'number' && typeof by.limit === 'number' && by.limit > 0) used = by.used / by.limit * 100;
+    for (const k of USED) if (by[k] !== undefined && typeof by[k] !== 'object') { used = asPct(by[k], k); if (used !== null) break; }
+    if (used === null) for (const k of LEFT) if (by[k] !== undefined && typeof by[k] !== 'object') { const l = asPct(by[k], k); if (l !== null) { used = 100 - l; break; } }
+    if (used === null && Number.isFinite(by.used) && by.used >= 0 && Number.isFinite(by.limit) && by.limit > 0) used = by.used / by.limit * 100;
     if (used !== null) {
       let reset = null;
       for (const k of RESET_AT) if (by[k] && typeof by[k] !== 'object') { const t = typeof by[k] === 'number' ? (by[k] < 1e12 ? by[k] * 1000 : by[k]) : Date.parse(by[k]); if (isFinite(t)) { reset = t; break; } }
       if (!reset) for (const k of RESET_IN) if (typeof by[k] === 'number') { reset = Date.now() + by[k] * 1000; break; }
       let name = null; for (const k of NAME) if (typeof by[k] === 'string' && by[k]) { name = by[k]; break; }
-      windows.push({ label: name || (keyName ? pretty(keyName) : 'Quota'), usedPercent: Math.max(0, Math.min(100, Math.round(used * 10) / 10)), resetsAt: reset });
+      windows.push({ model: by.model || by.modelid || by.modelname || (keyName && /^gemini[\w.-]*$/i.test(keyName) ? keyName : undefined), label: name || (keyName ? pretty(keyName) : 'Quota'), usedPercent: Math.max(0, Math.min(100, used)), resetsAt: reset });
     }
     for (const [k, v] of ent) if (v && typeof v === 'object') walk(v, typeof o.model === 'string' ? o.model : k);
   };
@@ -166,4 +172,11 @@ async function get(cfg) {
   return out;
 }
 
-module.exports = { init, record, stats, get, parseQuotaJson, parseQuotaText };
+async function liveFor(p) {
+  if (p.type !== 'cli') return null;
+  if (p.models === 'codex') return codexLive();
+  if (p.models === 'agy') return agyLive();
+  return null;
+}
+
+module.exports = { liveFor, init, record, stats, get, parseQuotaJson, parseQuotaText };
