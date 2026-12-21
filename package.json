@@ -49,7 +49,6 @@
       "!node_modules/monaco-editor/esm/**",
       "!node_modules/monaco-editor/dev/**",
       "!node_modules/monaco-editor/**/*.map",
-      "!node_modules/node-pty/build/**",
       "!node_modules/node-pty/deps/**",
       "!node_modules/node-pty/src/**",
       "!**/*.pdb"
@@ -71,6 +70,7 @@
       "icon": "build/icon.ico",
       "signAndEditExecutable": false,
       "files": [
+        "!node_modules/node-pty/build/**",
         "!node_modules/node-pty/prebuilds/darwin-*/**"
       ]
     },
@@ -87,6 +87,10 @@
       "runAfterFinish": true
     },
     "mac": {
+      "files": [
+        "src/**",
+        "!node_modules/node-pty/build/**"
+      ],
       "target": [
         {
           "target": "dmg",
@@ -103,6 +107,14 @@
       "gatekeeperAssess": false
     },
     "linux": {
+      "files": [
+        "src/**",
+        "!node_modules/node-pty/prebuilds/**",
+        "!node_modules/node-pty/build/Release/obj.target/**",
+        "!node_modules/node-pty/build/Release/.deps/**"
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "Codidor-${version}-linux-${arch}.${ext}",
       "target": [
         "AppImage"
       ],

@@ -14,6 +14,8 @@ The installer isn't code-signed yet, so Windows will probably show "Windows prot
 
 **Mac:** get the `.dmg` for your Mac from the same page (`arm64` for Apple silicon, `x64` for Intel) and drag Codidor to Applications. The app isn't signed or notarized, so macOS may say it can't be opened. Right-click it, choose **Open**, or run `xattr -cr /Applications/Codidor.app` once in the Terminal. The Mac build is new and I haven't been able to test it on a real Mac yet.
 
+**Linux:** get `Codidor-0.10.0-linux-x86_64.AppImage` from the same page, make it executable (`chmod +x Codidor-*.AppImage`) and start it. If it asks for FUSE, install `libfuse2` (on Ubuntu 24.04 and newer: `libfuse2t64`) or start it with `--appimage-extract-and-run`. The Linux build is new and not tested much yet.
+
 ## Getting started
 
 1. Open Codidor and click the plug icon on the left (AI accounts).
@@ -86,7 +88,7 @@ There is also a light theme.
 ## Things to know
 
 - This is an early version and I'm building it on my own. Expect rough edges and please open an issue when something breaks.
-- Windows has been tested the most. The Mac build is made automatically on GitHub and is untested on real hardware. Linux has no installer yet.
+- Windows has been tested the most. The Mac build is made automatically on GitHub and is untested on real hardware. The Linux build is made there too and is new.
 - When an AI takes over, it gets the conversation as text. It doesn't see the other AI's hidden reasoning, only what was actually said.
 - An AI tool that's out of date can cause strange model errors. Codidor shows an **Update** button when it notices this.
 - If you don't have a subscription, you can add API keys (Anthropic, OpenAI, Gemini, OpenRouter) or a local Ollama model in Settings.
@@ -107,7 +109,6 @@ The code is in `src/`. `main.js` is the app window, `core/` handles the AIs and 
 
 ## Plans
 
-- Linux build
 - automatic updates
 - a code-signed installer
 - asking all AIs the same question side by side
