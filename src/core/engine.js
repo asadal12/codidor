@@ -13,6 +13,7 @@ const models = require('./models');
 const agents = require('./agents');
 const usage = require('./usage');
 const projects = require('./projects');
+const changes = require('./changes');
 
 /** Run one AI with its chosen model and effort. Retries without the effort flag if the tool doesn't know it. */
 async function runOne(p, ctx, opts, emit) {
@@ -109,6 +110,8 @@ function newSince(session, lastId) {
  * seen: per-chat map of each AI's saved session. When an AI answers again, it only gets what is new.
  */
 const transfers = new Map();
+// Real summaries took 14 seconds for a short chat and over 20 for a long one.
+const SUMMARY_MS = 60000;
 function handoff(sessionId, request) {
   const fn = transfers.get(sessionId);
   if (!fn) throw new Error('No model is currently working in this chat.');
@@ -128,15 +131,15 @@ async function checkpoint(session, p, reason, signal, emit) {
   const ac = new AbortController();
   const stop = () => ac.abort();
   signal.addEventListener('abort', stop, { once: true });
-  const timer = setTimeout(stop, 20000);
+  const timer = setTimeout(stop, SUMMARY_MS);
   try {
     if (signal.aborted) throw new Error('Stopped');
-    const prompt = 'Write a concise handoff for another model continuing this task. Include: task and user constraints, completed work with evidence, current activity, files changed, decisions, tests and results, unfinished commands, blockers and exact next steps. Separate attempted from verified work. Do not invent completion percentages. Preserve corrections and important exact names. Do not do the task or use tools. Under 1500 words.\n\n' + handoffs.source(session);
-    const c = { system: 'You summarize recorded work for a model handoff. Do not use any tools.', messages: [{ role: 'user', content: prompt }], transcript: prompt, chars: prompt.length };
+    const prompt = handoffs.summaryPrompt(session);
+    const c = { system: 'You summarize recorded work for a model handoff. Do not use any tools.', messages: [{ role: 'user', content: prompt }], transcript: prompt, chars: prompt.length, instruction: handoffs.INSTRUCTION };
     if (isClaudeCode(p)) c.toolArgs = ['--tools', ''];
     const r = await runOne(p, c, { signal: ac.signal, mode: 'ask', cwd: session.folder || store.scratch(session.id), scratchDir: store.scratch(session.id) }, null);
-    if (r.text && r.text.trim()) { text = r.text.slice(0, 12000); generated = true; }
-  } catch (_) { /* A hard limit or offline AI still leaves a useful recorded checkpoint. */ }
+    if (handoffs.isSummary(r.text)) { text = r.text.slice(0, 12000); generated = true; }
+  } catch (_) { /* A hard limit, an offline AI or a refusal still leaves a useful recorded checkpoint. */ }
   finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
   session.handoff = { text, afterId: last.id, at: Date.now(), providerId: p.id, reason, generated };
   store.saveSession(session);
@@ -248,7 +251,7 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
       if (!transfer && ctx && ctx.resume && FRESH_ON.has(kind) && !freshRetry.has(p.id) && !part.text && !activity.length) {
         freshRetry.add(p.id); emit({ type: 'info', text: `${p.name} could not resume. Rebuilding the selected chat context.` }); p = providerById(cfg, p.id); continue;
       }
-      preserve(transfer ? transfer.reason : `${p.name}: ${e.message}`);
+      const kept = preserve(transfer ? transfer.reason : `${p.name}: ${e.message}`);
       if (kind === 'stop_failed') {
         const last = [...session.messages].reverse().find(m => m.role === 'assistant' && !m.error);
         if (last) session.handoff = { text: handoffs.fallback(session, e.message), afterId: last.id, at: Date.now(), providerId: p.id, reason: e.message, generated: false };
@@ -272,6 +275,7 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
         const err = new ProviderError(transfer ? 'paused' : kind, transfer ? `Work saved. ${transfer.reason}. Choose another AI and send Continue when ready.` : attempts.join('\n'));
         err.providerName = p.name; throw err;
       }
+      if (ctxOpts.onLeg) await ctxOpts.onLeg(p, kept);
       const n = { text: `${p.name}: ${transfer ? transfer.reason : KIND_TEXT[kind] || 'failed'}. Work saved, continuing with ${next.name} using ${contextMode === 'full' ? 'the full chat' : 'a compact handoff'}.`, kind: 'handoff', pid: p.id };
       notices.push(n); emit({ type: 'switch', ...n, to: next.id });
       p = next;
@@ -284,15 +288,33 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
 }
 
 
+/** Undo what an AI changed, or put it back. The next message tells the AI about it. */
+let undoing = Promise.resolve();
+function undo(sessionId, changeId, opts = {}) {
+  const job = undoing.then(async () => {
+    const session = store.getSession(sessionId); if (!session) throw new Error('Chat not found');
+    const same = f => String(f || '').toLowerCase() === String(session.folder || '').toLowerCase();
+    for (const id of running.keys()) { const s = id === sessionId ? session : store.getSession(id); if (s && same(s.folder)) throw new Error('An AI is still working in this folder. Wait until it has finished, or stop it.'); }
+    const r = await changes.apply(session, changeId, opts);
+    if (r.done.length) { session.undone = [...(session.undone || []), { id: changeId, redo: !!opts.redo, paths: r.done }]; store.saveSession(session); }
+    return { ...r, session };
+  });
+  undoing = job.catch(() => {});
+  return job;
+}
+const noRecord = new Set(); // folders where the user already knows that changes can't be recorded
+
 /** Send a message (or regenerate). emit(ev) streams progress. Resolves with the saved session. */
 async function send({ sessionId, content, providerId, retry, mode, activeFile, selection, model, effort, agentId, team, attachmentIds, contextMode }, emit) {
+  await undoing;
   let session = store.getSession(sessionId);
   if (!session) throw new Error('Chat not found');
   if (running.has(sessionId)) throw new Error('This chat is still waiting for an answer.');
   const cfg = store.loadConfig();
   providerId = providerId || session.providerId || cfg.defaultProvider;
+  const replaced = []; // the answer goes, but what it changed is still in the files
   if (retry) {
-    while (session.messages.length && session.messages[session.messages.length - 1].role !== 'user') session.messages.pop();
+    while (session.messages.length && session.messages[session.messages.length - 1].role !== 'user') { const m = session.messages.pop(); if (m.changes) replaced.unshift({ id: store.newId(), role: 'notice', content: `${m.providerName || 'The AI'} changed these files in the answer you replaced. The changes are still there.`, changes: m.changes, at: Date.now() }); }
     if (!session.messages.length) throw new Error('Nothing to regenerate.');
   } else {
     content = String(content || '').trim();
@@ -307,6 +329,11 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
     session.messages.push({ id: store.newId(), role: 'user', content, command, attachments: files.length ? files : undefined, at: Date.now(), mode, file: activeFile || undefined, agentId: agentId || undefined, team: team && team.length ? team : undefined });
     if (session.title === 'New chat') session.title = (command || content).replace(/\s+/g, ' ').slice(0, 60);
   }
+  if (session.undone && session.undone.length) {
+    const u = session.messages[session.messages.length - 1], note = changes.noteFor(session.undone);
+    if (note) u.note = [u.note, note].filter(Boolean).join('\n');
+    session.undone = [];
+  }
   session.contextMode = contextMode === 'full' ? 'full' : contextMode === 'compact' ? 'compact' : session.contextMode || cfg.handoffContext || 'compact';
   session.providerId = providerId;
   session.seen = session.seen || {};
@@ -315,8 +342,14 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
   const userMsg = session.messages[session.messages.length - 1];
 
   const ac = new AbortController(); running.set(sessionId, ac);
-  let teamBoard = [];
-  const finalize = (extra, patch) => { const f = store.getSession(sessionId) || session; f.messages.push(...extra); Object.assign(f, patch || {}, { seen: session.seen }); return store.saveSession(f); };
+  let teamBoard = [], record = null;
+  const changed = async () => { try { return record && await record.next(); } catch (e) { emit({ type: 'info', text: `The changes of this answer couldn't be recorded: ${e.message}` }); return null; } };
+  const onLeg = async (p, kept) => {
+    const set = await changed(); if (!set) return;
+    if (kept) kept.changes = set; else session.messages.push({ id: store.newId(), role: 'notice', content: `${p.name} changed these files before it stopped.`, changes: set, at: Date.now() });
+    store.saveSession(session); emit({ type: 'session', session });
+  };
+  const finalize = (extra, patch) => { const f = store.getSession(sessionId) || session; f.messages.push(...replaced, ...extra); Object.assign(f, patch || {}, { seen: session.seen }); return store.saveSession(f); };
   try {
     const agent = agentId ? agents.get(agentId, session.folder) : null;
     const overrides = {};
@@ -334,11 +367,16 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
         (ok.length ? ok.map(n => `### ${n.name} (${n.providerName})${rounds > 1 ? `, round ${n.round}` : ''}\n${n.text}`).join('\n\n') : '(All subagents failed. Answer on your own.)');
       emit({ type: 'leadStart' });
     }
+    if (mode && mode !== 'ask' && session.folder && fs.existsSync(session.folder)) {
+      try { record = await changes.begin(session.folder, { signal: ac.signal }); }
+      catch (e) { if (!ac.signal.aborted && !noRecord.has(session.folder)) { noRecord.add(session.folder); emit({ type: 'info', text: `Codidor can't record changes here, so undo isn't available in this folder: ${e.message}` }); } }
+    }
     const replyId = store.newId();
     const r = await runWithFailover(session, providerId, { emit, signal: ac.signal, overrides, seen: session.seen,
-      ctxOpts: { contextMode: session.contextMode, folder: session.folder, activeFile, selection, mode, extraSystem: extraSystem.trim(), turnExtra, lastIdAfter: replyId } });
+      ctxOpts: { contextMode: session.contextMode, folder: session.folder, activeFile, selection, mode, extraSystem: extraSystem.trim(), turnExtra, lastIdAfter: replyId, onLeg } });
+    const set = await changed();
     const notices = r.notices.map(n => ({ id: store.newId(), role: 'notice', content: n.text, kind: n.kind, pid: n.pid, at: Date.now() }));
-    const msg = { id: replyId, role: 'assistant', content: r.text, thoughts: r.thoughts || undefined, providerId: r.provider.id, providerName: r.provider.name, model: r.model || undefined, effort: r.effort || undefined, activity: r.activity && r.activity.length ? r.activity : undefined, ctx: r.ctxInfo, mode, agentName: agent ? agent.name : undefined, agentColor: agent ? agent.color : undefined, at: Date.now() };
+    const msg = { id: replyId, role: 'assistant', content: r.text, thoughts: r.thoughts || undefined, providerId: r.provider.id, providerName: r.provider.name, model: r.model || undefined, effort: r.effort || undefined, activity: r.activity && r.activity.length ? r.activity : undefined, ctx: r.ctxInfo, mode, agentName: agent ? agent.name : undefined, agentColor: agent ? agent.color : undefined, changes: set || undefined, at: Date.now() };
     const saved = finalize([...subMsgs, ...notices, msg], { providerId: r.provider.id });
     emit({ type: 'done', session: saved, cooldowns: activeCooldowns() });
     return saved;
@@ -354,10 +392,11 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
       } else out.push({ id: store.newId(), role: 'notice', content: 'Stopped.', at: Date.now() });
     } else if (e.kind === 'paused') out.push({ id: store.newId(), role: 'notice', kind: 'handoff', content: e.message, at: Date.now() });
     else out.push({ id: store.newId(), role: 'assistant', error: true, kind: e.kind, content: e.message, providerName: e.providerName || 'AI', at: Date.now() });
+    const set = await changed(); if (set) out[out.length - 1].changes = set;
     const saved = finalize(out);
     emit({ type: 'done', session: saved, cooldowns: activeCooldowns(), error: cancelled || e.kind === 'paused' ? null : e.message });
     return saved;
-  } finally { running.delete(sessionId); }
+  } finally { if (record) record.end(); running.delete(sessionId); }
 }
 
 function roleText(a) {
@@ -482,4 +521,4 @@ async function oneShot(providerId, prompt, { model, effort, folder } = {}) {
   return { text: r.text, provider: r.provider.name };
 }
 
-module.exports = { handoff, oneShot, send, cancel, compact, test, activeCooldowns, clearCooldowns, isRunning: id => running.has(id) };
+module.exports = { handoff, undo, oneShot, send, cancel, compact, test, activeCooldowns, clearCooldowns, isRunning: id => running.has(id) };

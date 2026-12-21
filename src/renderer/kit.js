@@ -45,6 +45,7 @@ const Kit = (() => {
       { id: 'term', t: 'Show or hide terminal', k: 'Ctrl J', i: 'terminal', run: () => Term.toggle() },
       { id: 'newterm', t: 'New terminal', i: 'terminal', run: () => Term.create() },
       { id: 'newchat', t: 'New chat', i: 'plus', run: () => Chat.newChat() },
+      { id: 'changes', t: 'See or undo the last changes…', i: 'undo', run: () => Chat.reviewLast() },
       { id: 'compact', t: 'Compact this chat', i: 'compress', run: () => $('#btnCompact').click() },
       { id: 'pickai', t: 'Choose AI, model and effort…', i: 'spark', run: () => { toggleChat(true); setTimeout(() => Chat.aiPopover(), 50); } },
       { id: 'mode-ask', t: 'Permission: Ask (answers only)', i: 'info', run: () => setMode('ask') },
@@ -143,7 +144,7 @@ const Kit = (() => {
   const MENUS = {
     file: ['newproject', 'editproject', 'open', 'newfile', '-', 'save', 'saveall', 'close', '-', 'files', '-', 'settings', '-', { t: 'Quit', run: () => C.win.action('quit') }],
     view: ['side', 'explorer', 'search', 'chats', 'agents', 'plugins', 'mcp', 'usage', '-', 'chat', 'term', 'chatfind', 'chatsearch', '-', 'theme-system', 'theme-dark', 'theme-light', '-', 'zoomin', 'zoomout', 'zoomreset', 'full'],
-    ai: ['pickai', 'newchat', 'compact', '-', 'mode-ask', 'mode-edit', 'mode-full', 'auto', '-', 'newagent', 'agentdoc', '-', 'accounts', 'usage'],
+    ai: ['pickai', 'newchat', 'compact', 'changes', '-', 'mode-ask', 'mode-edit', 'mode-full', 'auto', '-', 'newagent', 'agentdoc', '-', 'accounts', 'usage'],
     help: ['help', { t: 'All commands…', k: 'Ctrl Shift P', run: () => open('>') }, '-', 'data', 'devtools', 'reload']
   };
   $$('#menuBar button').forEach(b => b.addEventListener('click', () => {

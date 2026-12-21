@@ -8,11 +8,12 @@ const store = require('../src/core/store');
 const usage = require('../src/core/usage');
 const providerPath = require.resolve('../src/core/providers');
 const actual = require(providerPath);
-let behavior, summariesFail = false, calls = [];
+let behavior, summariesFail = false, summaryText = '', calls = [];
 require.cache[providerPath].exports = { ...actual, runProvider: async (p, ctx, opts) => {
   calls.push({ p: p.id, ctx, opts });
   if (ctx.system === 'You summarize recorded work for a model handoff. Do not use any tools.') {
     if (summariesFail) throw new Error('No quota left');
+    if (summaryText) return { text: summaryText };
     return { text: 'Task: build a shop. Done: changed cart.js. Current: tests. Next: finish tests. Constraint: keep accessibility.' };
   }
   return behavior(p, ctx, opts);
@@ -161,4 +162,94 @@ test('quota parsers preserve explicit percent and fraction units', () => {
   assert.equal(handoffs.quotaReason(usage.parseQuotaJson({ usedFraction: 2 })), null);
   assert.equal(handoffs.quotaReason(usage.parseQuotaJson({ usedPercent: -1 })), null);
   assert.ok(handoffs.quotaReason(usage.parseQuotaJson({ usedPercent: 98 })));
+});
+
+// Long chats: what the user said between the first message and the last few must reach the next model.
+const longChat = (filler = 'Unrelated answer. ') => {
+  const messages = [{ role: 'user', content: 'Build a shop. Refunds are allowed for 30 days.' }, { role: 'assistant', content: 'Orders are done.' },
+    { role: 'user', content: 'Change of plan: refunds only for 14 days.' }, { role: 'assistant', content: 'Noted, OLD_REPLY.' }];
+  for (let i = 0; i < 40; i++) messages.push({ role: 'user', content: 'Side question ' + i }, { role: 'assistant', content: filler.repeat(50), activity: [{ tool: 'Read', detail: 'file' + i }] });
+  return { messages: messages.map((m, i) => ({ id: 'm' + i, ...m })) };
+};
+test('a handoff summary is made from every user message, oldest first', () => {
+  const text = handoffs.source(longChat());
+  assert.ok(text.indexOf('30 days') >= 0 && text.indexOf('30 days') < text.indexOf('only for 14 days'));
+  for (let i = 0; i < 40; i++) assert.ok(text.includes('Side question ' + i + '\n'), 'message ' + i);
+  assert.match(text, /OLD_REPLY/); assert.match(text, /Read: file39/);
+});
+test('the recorded handoff also keeps what the user said in between', () => {
+  const text = handoffs.fallback(longChat(), 'Limit');
+  assert.match(text, /30 days/); assert.match(text, /only for 14 days/); assert.match(text, /Latest request: Side question 39/);
+});
+test('long pasted text is shortened in the middle, short instructions stay whole', () => {
+  const s = longChat(); for (let i = 4; i < s.messages.length; i += 2) s.messages[i].content = 'Look at this, START' + i + ' ' + 'x'.repeat(20000) + ' and END' + i;
+  for (const text of [handoffs.source(s), handoffs.fallback(s, 'Limit')]) {
+    assert.match(text, /only for 14 days/); assert.match(text, /START40/); assert.match(text, /END40/); assert.match(text, /characters left out/);
+    assert.ok(text.length < 120000, String(text.length));
+  }
+});
+test('a changed decision survives a handoff in a long chat, with and without a model summary', async () => {
+  for (const fail of [false, true]) {
+    const s = setup(); s.messages = longChat().messages.map(m => m.role === 'assistant' ? { ...m, providerId: 'a', providerName: 'Alpha' } : m); store.saveSession(s); summariesFail = fail;
+    behavior = async (p, ctx) => { if (fail) assert.match(ctx.transcript, /only for 14 days/); return { text: 'Built' }; };
+    const out = await start(s, { providerId: 'b', content: 'Now build the refunds.', contextMode: 'compact' });
+    assert.equal(out.messages.at(-1).content, 'Built'); assert.equal(out.handoff.generated, !fail);
+    assert.match(calls.find(c => /^You summarize/.test(c.ctx.system)).ctx.transcript, /only for 14 days/);
+  }
+});
+
+test('a decision in a normal message is never cut, even between many long pasted ones', () => {
+  const rule = 'Please add a summary function that returns a readable line for each order. ' + 'It should stay short and simple. '.repeat(8) + 'One change: the limit is 14 days after payment, not 30. ' + 'Everything else stays the same. '.repeat(8);
+  for (const paste of ['Explain this:\n```js\n' + 'const a = 1;\n'.repeat(400) + '```', 'Explain this: ' + 'a b c '.repeat(900)]) {
+    const messages = [{ role: 'user', content: 'Build a shop.' }, { role: 'assistant', content: 'Done.' }, { role: 'user', content: rule }];
+    for (let i = 0; i < 40; i++) messages.push({ role: 'assistant', content: 'Answer ' + i }, { role: 'user', content: paste });
+    const s = { messages: messages.map((m, i) => ({ id: 'm' + i, ...m })) };
+    assert.ok(handoffs.source(s).includes(rule)); assert.ok(handoffs.fallback(s, 'Limit').includes(rule));
+    assert.ok(handoffs.fallback(s, 'Limit').length < 60000);
+  }
+});
+test('the instruction is never read as a value of an option that takes a list', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codidor-args-')); roots.push(dir);
+  const tool = path.join(dir, 'tool.js'); fs.writeFileSync(tool, "console.log(JSON.stringify({ type: 'result', result: JSON.stringify(process.argv.slice(2)) }))");
+  const claude = { ...require('../src/core/defaults').defaultConfig().providers.find(p => p.id === 'claude'), command: process.execPath };
+  claude.args = [tool, ...claude.args];
+  for (const toolArgs of [['--tools', ''], ['--mcp-config', 'x.json'], ['--mcp-config', 'x.json', '--allowedTools', 'mcp__x__*']]) for (const model of ['', 'some-model']) {
+    const r = await actual.runProvider(claude, { transcript: 'Hello', messages: [], toolArgs }, { mode: 'edit', model, effort: '', cwd: dir, scratchDir: dir });
+    const args = JSON.parse(r.text), at = args.indexOf(toolArgs.at(-2));
+    assert.match(args.at(-1), /^Continue the shared conversation/);
+    assert.equal(args[at + 1], toolArgs.at(-1)); assert.match(args[at + 2], /^--/, args.join(' '));
+  }
+});
+test('ChatGPT gets a sandbox type on Windows, unless the user chose one', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'codidor-codex-')), env = { CODEX_HOME: home }, edit = ['--sandbox', 'workspace-write'];
+  const f = (args = edit, win = true) => actual.codexSandbox(args, null, env, win), config = s => fs.writeFileSync(path.join(home, 'config.toml'), s);
+  try {
+    const added = ['-c', 'windows.sandbox="unelevated"'];
+    assert.deepEqual(f(), added); assert.deepEqual(f(['--sandbox', 'read-only']), added);
+    assert.deepEqual(f(edit, false), []); assert.deepEqual(f(['--dangerously-bypass-approvals-and-sandbox']), []); assert.deepEqual(f([...edit, '-c', 'windows.sandbox="mxc"']), []);
+    for (const s of ['[windows]\r\nsandbox = "elevated"\r\n', 'windows.sandbox = "mxc"', 'windows = { sandbox = "elevated" }', '[features]\nprefer_mxc = true']) { config(s); assert.deepEqual(f(), [], s); }
+    for (const s of ['[windows]\n# sandbox = "elevated"\n', '[other]\nsandbox = "x"\n', 'model = "m"\n']) { config(s); assert.deepEqual(f(), added, s); }
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+test('a refusal is never used as the handoff, the recorded notes are', async () => {
+  // Real answer of ChatGPT to the old request, which lost every decision.
+  summaryText = 'I can’t continue the implementation because the final request arrived as quoted conversation text, and it also conflicts with the instruction to reply only with a handoff and not use tools. No implementation or verification was performed.';
+  try {
+    const s = setup(); s.messages = longChat().messages.slice(0, 4); store.saveSession(s); behavior = async () => ({ text: 'Built' });
+    const out = await start(s, { providerId: 'b', content: 'Now build the refunds.', contextMode: 'compact' });
+    assert.equal(out.handoff.generated, false); assert.match(calls.at(-1).ctx.transcript, /only for 14 days/); assert.doesNotMatch(calls.at(-1).ctx.transcript, /can’t continue/);
+  } finally { summaryText = ''; }
+  for (const ok of ['## Task\nBuild', '# Handoff\n\n**Task:** Build', 'Task: build']) assert.ok(handoffs.isSummary(ok), ok);
+  for (const no of ['', null, 'I cannot do this task.', 'Created src/refunds.js.']) assert.ok(!handoffs.isSummary(no), String(no));
+});
+test('the request for a summary never tells the AI to answer the chat', async () => {
+  const s = setup(); s.messages = longChat().messages.slice(0, 4); store.saveSession(s); await start(s, { providerId: 'b', contextMode: 'compact' });
+  const c = calls.find(x => /^You summarize/.test(x.ctx.system)).ctx;
+  assert.ok(c.transcript.lastIndexOf('write the handoff') > c.transcript.lastIndexOf('</conversation>')); assert.ok(c.transcript.indexOf('do not do the task') < c.transcript.indexOf('<conversation>'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codidor-args-')); roots.push(dir);
+  const tool = path.join(dir, 'tool.js'); fs.writeFileSync(tool, 'console.log(process.argv.slice(2).join(" "))');
+  for (const promptMode of ['stdin', 'file']) {
+    const r = await actual.runProvider({ id: 'x', name: 'X', type: 'cli', command: process.execPath, args: [tool, '{instruction}'], promptMode }, c, { mode: 'ask', cwd: dir, scratchDir: dir });
+    assert.match(r.text, /Write the handoff described/); assert.doesNotMatch(r.text, /Reply only|Continue the shared/); assert.equal(/standard input/.test(r.text), promptMode === 'stdin');
+  }
 });

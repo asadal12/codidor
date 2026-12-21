@@ -39,7 +39,7 @@ function cleanError(text) {
 
 const MODE_TEXT = {
   ask: 'MODE: ASK. Do not create, edit or delete any files and do not run commands. Read files if useful, then answer.',
-  edit: 'MODE: EDIT. You may read, create and edit files inside the project folder to do what the user asks. Do not run shell commands unless needed and allowed. After changing files, briefly list what you changed.',
+  edit: 'MODE: EDIT. You may read, create and edit files inside the project folder to do what the user asks. Make the changes yourself. Only say that files cannot be changed if you tried in this turn and it failed. Do not run shell commands unless needed and allowed. After changing files, briefly list what you changed.',
   full: 'MODE: FULL ACCESS. You may edit files and run commands in the project folder (build, test, install) to complete the task. After finishing, briefly list what you did.'
 };
 
@@ -72,7 +72,7 @@ function workLine(activity) {
 }
 /** One turn as the other AIs see it: the answer plus the thought process and the work behind it. */
 function turnText(m) {
-  if (m.role === 'user') return m.content;
+  if (m.role === 'user') return m.note ? `(Codidor) ${m.note}\n\n${m.content}` : m.content;
   if (m.stopped) {
     let t = '[The user stopped this reply before it was finished. Everything below is what was done and written up to that point.]\n';
     if (m.thoughts) t += `<thought_process>\n${m.thoughts}\n</thought_process>\n`;
@@ -182,6 +182,27 @@ const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g;
 const INSTRUCTION_STDIN = 'Continue the shared conversation provided on standard input. Reply only to the final USER message.';
 const MAX_ARG = 24000;
 
+/**
+ * On Windows, Codex refuses every command and stays read-only until a sandbox type is chosen, even with
+ * --sandbox workspace-write. "unelevated" needs no administrator and still blocks writing outside the project.
+ * A type the user chose in their own Codex settings always wins.
+ */
+function codexSandbox(modeArgs, cwd, env = {}, win = plat.IS_WIN) {
+  if (!win || !modeArgs.includes('--sandbox') || modeArgs.some(a => /windows\.sandbox/.test(a))) return [];
+  const home = env.CODEX_HOME || process.env.CODEX_HOME || path.join(require('os').homedir(), '.codex');
+  for (const f of [path.join(home, 'config.toml'), ...(cwd ? [path.join(cwd, '.codex', 'config.toml')] : [])]) {
+    let text; try { text = fs.readFileSync(f, 'utf8'); } catch (_) { continue; }
+    let section = '';
+    for (const line of text.split(/\r?\n/)) {
+      const head = line.match(/^\s*\[\s*([^\[\]]+?)\s*\]/); if (head) { section = head[1] + '.'; continue; }
+      const key = line.match(/^\s*([\w.]+)\s*=(.*)/); if (!key) continue;
+      const name = section + key[1];
+      if (name === 'windows.sandbox' || (name === 'windows' && /\bsandbox\s*=/.test(key[2])) || (name === 'features.prefer_mxc' && /true/.test(key[2]))) return [];
+    }
+  }
+  return ['-c', 'windows.sandbox="unelevated"'];
+}
+
 function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, model, effort }) {
   const resume = ctx.resume || '';
   return new Promise((resolve, reject) => {
@@ -190,22 +211,24 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
     fs.mkdirSync(scratchDir, { recursive: true });
     let pm = (resume && p.resumePromptMode) || p.promptMode || 'stdin';
     if (pm === 'arg' && (ctx.transcript.length > MAX_ARG || /\.(cmd|bat)$/i.test(file))) pm = 'file';
-    let instruction = INSTRUCTION_STDIN, extra = [];
+    let instruction = ctx.instruction || INSTRUCTION_STDIN, extra = [];
     if (pm === 'arg') instruction = ctx.transcript;
     if (pm === 'file') {
       const f = path.join(scratchDir, 'CONVERSATION.md');
       fs.writeFileSync(f, ctx.transcript, 'utf8');
-      instruction = `Read the file ${f} . It contains our shared conversation and your instructions. Reply only to the final USER message in it.`;
+      instruction = ctx.instruction ? `Read the file ${f} . ${ctx.instruction.replace('on standard input', 'in it')}` : `Read the file ${f} . It contains our shared conversation and your instructions. Reply only to the final USER message in it.`;
       if (p.id === 'agy' || /agy/i.test(p.command)) extra = ['--add-dir', scratchDir];
     }
-    const modeArgs = (p.modeArgs && p.modeArgs[mode]) || [];
     const fill = (arr, key, val) => (val ? (arr || []).map(a => String(a).split(`{${key}}`).join(val)) : []);
     const streamKind = p.stream === 'claude' || p.stream === 'codex' ? p.stream : null;
+    const ownMode = (p.modeArgs && p.modeArgs[mode]) || [];
+    const modeArgs = streamKind === 'codex' ? [...ownMode, ...codexSandbox(ownMode, cwd, p.env)] : ownMode;
     const images = ctx.sessionId ? attachments.materialize(ctx.sessionId, ctx.attachments).filter(a => a.kind === 'image') : [];
     if (images.length && streamKind === 'claude') { pm = 'stdin'; instruction = ''; }
-    const extraFlags = [...fill(p.modelArgs, 'model', model), ...fill(p.effortArgs, 'effort', effort),
+    // toolArgs can end with an option that takes a list (--tools, --mcp-config). It would swallow the instruction,
+    // so other options have to come after it.
+    const extraFlags = [...fill(p.modelArgs, 'model', model), ...fill(p.effortArgs, 'effort', effort), ...(ctx.toolArgs || []),
       ...(streamKind === 'claude' ? ['--output-format', 'stream-json', '--verbose'] : streamKind === 'codex' ? ['--json'] : []),
-      ...(ctx.toolArgs || []),
       ...(images.length && streamKind === 'claude' ? ['--input-format', 'stream-json'] : []),
       ...fill(p.resumeArgs, 'sid', resume),
       ...(streamKind === 'codex' ? images.flatMap(a => ['--image', a.path]) : [])];
@@ -455,4 +478,4 @@ function runProvider(p, ctx, opts) {
   }
 }
 
-module.exports = { runProvider, buildContext, buildDelta, systemText, contextMessages, usable, ProviderError };
+module.exports = { codexSandbox, runProvider, buildContext, buildDelta, systemText, contextMessages, usable, ProviderError };

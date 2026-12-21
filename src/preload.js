@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('codi', {
     install: inv('plugins:install'), update: inv('plugins:update'), uninstall: inv('plugins:uninstall'), enable: inv('plugins:enable'), addLocal: inv('plugins:addLocal'), commands: inv('plugins:commands'),
     onChanged: on('plugins:changed') },
   attachments: { pick: inv('attachments:pick'), add: inv('attachments:add'), open: inv('attachments:open') },
+  changes: { file: inv('changes:file'), undo: inv('changes:undo') },
   chats: { list: inv('chats:list'), get: inv('chats:get'), create: inv('chats:create'), patch: inv('chats:patch'), remove: inv('chats:delete'), search: inv('chats:search') },
   state: { get: inv('state:get'), set: inv('state:set') },
   acc: { info: inv('acc:info'), status: inv('acc:status'), statusOne: inv('acc:statusOne'), steps: inv('acc:steps'),

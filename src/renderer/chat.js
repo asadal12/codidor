@@ -129,6 +129,7 @@ const Chat = (() => {
     { name: 'new', description: 'Start a new chat', run: () => newChat() },
     { name: 'compact', description: 'Summarize older messages to save tokens', run: () => $('#btnCompact').click() },
     { name: 'find', description: 'Find in this chat', run: () => Find.open() },
+    { name: 'changes', description: 'See or undo what the AI changed last', run: () => reviewLast() },
     { name: 'search', description: 'Search in the project files', run: () => Search.show() },
     { name: 'plugins', description: 'Install and manage plugins', run: () => Plugins.show('plugins') },
     { name: 'mcp', description: 'MCP servers for every AI', run: () => Plugins.show('mcp') },
@@ -348,6 +349,7 @@ const Chat = (() => {
     const nodes = [];
     msgs.forEach((m, i) => {
       const n = msgNode(m, i === lastA && lastA > lastU); n.dataset.id = m.id; nodes.push(n); box.append(n);
+      if (m.changes) n.insertBefore(Changes.card(session, m, changesDone), n.querySelector(':scope > .actions'));
       if (session.summary && session.summary.afterId === m.id) box.append(el('div', { class: 'notice' }, el('span', { title: session.summary.text }, `Everything above is sent to the AIs as a summary written by ${session.summary.by}.`)));
     });
     if (typeof Find !== 'undefined') setTimeout(() => Find.refresh(), 0);
@@ -362,6 +364,17 @@ const Chat = (() => {
     updateMeter();
     colorize(box);
     box.scrollTop = box.scrollHeight;
+  }
+
+  /** After an undo: show the new state, and stay at the same place in the chat. */
+  function changesDone(s) {
+    if (!session || session.id !== s.id || live) return;
+    const box = $('#messages'), top = box.scrollTop;
+    session = s; render(); box.scrollTop = top;
+  }
+  function reviewLast() {
+    const m = session && [...session.messages].reverse().find(x => x.changes);
+    if (m) Changes.review(session, m, null, changesDone); else toast('No AI has changed files in this chat yet.');
   }
 
   // Syntax colors for code in answers (uses the editor's own highlighter once it has loaded).
@@ -804,5 +817,5 @@ const Chat = (() => {
   $('#chatTitle').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
   setInterval(() => { if (Object.keys(App.cooldowns).length && !busy) renderProviders(); }, 60000);
 
-  return { reloadCommands, find: (t) => Find.open(t), colorize, renderChips, aiPopover, render, renderProviders, renderList, openForFolder, newChat, mention, focusWithSelection, updateAttach, updateStatusAI, reloadAgents, useAgent, clearModels: () => { App.models = {}; } };
+  return { reviewLast, reloadCommands, find: (t) => Find.open(t), colorize, renderChips, aiPopover, render, renderProviders, renderList, openForFolder, newChat, mention, focusWithSelection, updateAttach, updateStatusAI, reloadAgents, useAgent, clearModels: () => { App.models = {}; } };
 })();

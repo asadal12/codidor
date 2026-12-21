@@ -15,6 +15,7 @@ const agents = require('./core/agents');
 const connect = require('./core/connect');
 const usage = require('./core/usage');
 const projects = require('./core/projects');
+const changes = require('./core/changes');
 
 let pty = null;
 try { pty = require('node-pty'); } catch (e) { console.error('Terminal unavailable:', e.message); }
@@ -123,14 +124,15 @@ ipcMain.handle('fs:read', async (_e, file) => {
   if (sample.includes(0)) return { binary: true, size: st.size };
   return { content: buf.toString('utf8'), mtime: st.mtimeMs, size: st.size };
 });
-ipcMain.handle('fs:write', async (_e, file, content) => { await fs.promises.writeFile(file, content, 'utf8'); return (await fs.promises.stat(file)).mtimeMs; });
+ipcMain.handle('fs:write', async (_e, file, content) => { changes.userTouched(file); await fs.promises.writeFile(file, content, 'utf8'); return (await fs.promises.stat(file)).mtimeMs; });
 ipcMain.handle('fs:create', async (_e, p, isDir) => {
+  changes.userTouched(p);
   if (fs.existsSync(p)) throw new Error('Already exists');
   if (isDir) await fs.promises.mkdir(p, { recursive: true }); else { await fs.promises.mkdir(path.dirname(p), { recursive: true }); await fs.promises.writeFile(p, ''); }
   return true;
 });
-ipcMain.handle('fs:rename', async (_e, a, b) => { if (fs.existsSync(b)) throw new Error('A file with that name already exists'); await fs.promises.rename(a, b); return true; });
-ipcMain.handle('fs:trash', async (_e, p) => { await shell.trashItem(p); return true; });
+ipcMain.handle('fs:rename', async (_e, a, b) => { if (fs.existsSync(b)) throw new Error('A file with that name already exists'); changes.userTouched(a); changes.userTouched(b); await fs.promises.rename(a, b); return true; });
+ipcMain.handle('fs:trash', async (_e, p) => { changes.userTouched(p); await shell.trashItem(p); return true; });
 ipcMain.handle('fs:reveal', (_e, p) => { shell.showItemInFolder(p); return true; });
 ipcMain.handle('fs:walk', async (_e, root) => {
   const out = []; const SKIP = new Set(['.git', 'node_modules', 'dist', 'build', 'out', '.next', 'target', 'bin', 'obj', '__pycache__', '.venv', 'venv', '.idea', '.vs', 'coverage', '.dart_tool', '.gradle']);
@@ -232,6 +234,8 @@ ipcMain.handle('attachments:pick', async (_e, id) => {
 });
 ipcMain.handle('attachments:open', (_e, id, fileId) => { shell.showItemInFolder(attachments.filePath(id, fileId)); return true; });
 ipcMain.handle('ai:cancel', (_e, id) => { engine.cancel(id); return true; });
+ipcMain.handle('changes:file', (_e, id, changeId, file) => { const s = store.getSession(id); if (!s) throw new Error('Chat not found'); return changes.versions(s, changeId, file); });
+ipcMain.handle('changes:undo', (_e, id, changeId, opts) => engine.undo(id, changeId, opts || {}));
 ipcMain.handle('ai:compact', (_e, id) => engine.compact(id));
 ipcMain.handle('ai:test', (_e, id) => engine.test(id));
 
@@ -347,6 +351,7 @@ ipcMain.handle('win:action', (_e, a) => {
 // ---------- start ----------
 app.whenReady().then(async () => {
   store.init(process.env.CODIDOR_DATA || path.join(app.getPath('userData'), 'data'));
+  changes.clean();
   agents.init(store.dataDir());
   usage.init(store.dataDir());
   projects.init(store.dataDir());

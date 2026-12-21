@@ -50,6 +50,8 @@ To save tokens, nothing is sent twice. When an AI answers again, it continues it
 
 You can see every file it reads or edits and every command it runs while it works. If it goes the wrong way, just type a correction and press Enter: Codidor stops it, keeps everything it did and wrote so far, and sends your message. The Stop button keeps its work too, and **Continue** lets it carry on.
 
+**See and undo changes.** Under every answer you see which files the AI changed. **Review** shows the old and new version side by side. **Undo** sets one file or all of them back, and **Put back** reverses that. If you or another AI changed a file again in the meantime, Codidor asks first. When a second AI takes over in the middle of a task, each one gets its own list. The next AI is told what you undid. This also covers files changed by commands, and it doesn't need Git. Folders like `node_modules` and files over 5 MB are left out. The saved versions stay on your PC and are removed after you delete the chat.
+
 ![Picking AI, model and effort](docs/screenshots/picker.png)
 
 **Search.** Ctrl+Shift+F searches all files in your project, with match case, whole word, regex and file filters. Click a result to jump to that line. In the Chats view you can search all your chats, and Ctrl+F finds text inside the open chat. The **Chat** button at the top right (or Ctrl+Alt+B) hides the chat when you want the whole screen for code.
@@ -108,7 +110,6 @@ The code is in `src/`. `main.js` is the app window, `core/` handles the AIs and 
 - Linux build
 - automatic updates
 - a code-signed installer
-- a diff view to accept or undo what the AI changed
 - asking all AIs the same question side by side
 
 ## License

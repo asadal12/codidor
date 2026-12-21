@@ -123,6 +123,8 @@ const Editor = (() => {
     await close(t); open(to);
   }
   function removed(p) { for (const t of [...tabs]) if (t.path.toLowerCase().startsWith(p.toLowerCase())) { t.saved = t.model.getAlternativeVersionId(); close(t); } }
+  /** Close the tab of a file that no longer exists, without asking. */
+  function closePath(p) { const t = tabOf(p); if (t) { t.saved = t.model.getAlternativeVersionId(); close(t); } }
   function selection() {
     if (!ed || !active) return '';
     const s = ed.getSelection(); return s && !s.isEmpty() ? active.model.getValueInRange(s) : '';
@@ -139,6 +141,6 @@ const Editor = (() => {
   return {
     init, open, save, saveAll, close: () => close(), closeAll, externalChange, renamed, removed, selection, insertAtCursor, setTheme, newUntitled,
     activePath: () => active && active.path, isOpenActive: p => !!active && active.path.toLowerCase() === String(p).toLowerCase(),
-    layout: () => { if (ed) ed.layout(); }, hasDirty: () => tabs.some(dirty)
+    layout: () => { if (ed) ed.layout(); }, hasDirty: () => tabs.some(dirty), dirtyPaths: () => tabs.filter(dirty).map(t => t.path), closePath
   };
 })();
