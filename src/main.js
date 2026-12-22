@@ -18,6 +18,10 @@ const projects = require('./core/projects');
 const bridge = require('./core/bridge');
 const changes = require('./core/changes');
 const memory = require('./core/memory');
+const git = require('./core/git');
+const copies = require('./core/copies');
+const resume = require('./core/resume');
+const update = require('./core/update');
 
 let pty = null;
 try { pty = require('node-pty'); } catch (e) { console.error('Terminal unavailable:', e.message); }
@@ -68,7 +72,9 @@ function watchWork(sessionId, ev) {
   note.on('click', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
   note.show();
 }
+let waiter = null, updater = null;
 const emitAiEvent = (sessionId, ev) => {
+  if (waiter) waiter.note(sessionId, ev);
   try { watchWork(sessionId, ev); } catch (e) { console.error('Notification:', e.message); }
   send('ai:event', { sessionId, ev });
   bridge.broadcast('ai:event', { sessionId, ev });
@@ -139,7 +145,7 @@ function buildMenu() {
 // ---------- file system ----------
 const HIDDEN = new Set(['.git', 'node_modules', '.DS_Store', 'Thumbs.db', '__pycache__', '.venv', 'dist', 'build', '.next', 'target', 'bin', 'obj']);
 ipcMain.handle('fs:list', async (_e, dir) => {
-  const ents = await fs.promises.readdir(dir, { withFileTypes: true });
+  const ents = (await fs.promises.readdir(dir, { withFileTypes: true })).filter(e => e.name !== '.git');
   return ents.map(d => ({ name: d.name, path: path.join(dir, d.name), dir: d.isDirectory(), dim: HIDDEN.has(d.name) || d.name.startsWith('.') }))
     .sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
 });
@@ -226,7 +232,7 @@ ipcMain.on('pty:kill', (_e, id) => { const p = ptys.get(id); if (p) { try { p.ki
 function killAllPty() { for (const p of ptys.values()) { try { p.kill(); } catch (_) {} } ptys.clear(); }
 
 // ---------- AI ----------
-ipcMain.handle('ai:state', () => ({ config: maskConfig(store.loadConfig()), cooldowns: engine.activeCooldowns(), platform: process.platform, version: app.getVersion() }));
+ipcMain.handle('ai:state', () => ({ config: maskConfig(store.loadConfig()), cooldowns: engine.activeCooldowns(), platform: process.platform, version: app.getVersion(), running: engine.runningIds() }));
 ipcMain.handle('ai:saveConfig', (_e, body) => {
   const old = store.loadConfig();
   if (!body || !Array.isArray(body.providers)) throw new Error('Invalid settings');
@@ -239,10 +245,10 @@ ipcMain.handle('ai:saveConfig', (_e, body) => {
     if (p.type === 'cli' && !Array.isArray(p.args)) p.args = [];
   }
   const kept = {};
-  for (const k of ['proactiveHandoff', 'roundTable', 'reuseSessions', 'memory', 'notify', 'keepAwake']) if (typeof body[k] === 'boolean') kept[k] = body[k];
+  for (const k of ['proactiveHandoff', 'roundTable', 'reuseSessions', 'memory', 'notify', 'keepAwake', 'autoContinue', 'autoUpdate']) if (typeof body[k] === 'boolean') kept[k] = body[k];
   for (const [k, min, max] of [['handoffRemainingPercent', 1, 20], ['teamRounds', 1, 5]]) if (Number.isFinite(body[k])) kept[k] = Math.min(max, Math.max(min, body[k]));
   for (const [k, max] of [['language', 40], ['instructions', 4000]]) if (typeof body[k] === 'string') kept[k] = body[k].trim().slice(0, max);
-  if (['compact', 'full'].includes(body.handoffContext)) kept.handoffContext = body.handoffContext;
+  if (['auto', 'compact', 'full'].includes(body.handoffContext)) kept.handoffContext = body.handoffContext;
   const cfg = Object.assign({}, old, kept, {
     autoSwitch: !!body.autoSwitch,
     cooldownMinutes: Math.max(1, Number(body.cooldownMinutes) || 60),
@@ -272,18 +278,81 @@ ipcMain.handle('changes:undo', (_e, id, changeId, opts) => engine.undo(id, chang
 ipcMain.handle('ai:compact', (_e, id) => engine.compact(id));
 ipcMain.handle('ai:test', (_e, id) => engine.test(id));
 
-ipcMain.handle('chats:list', (_e, folder) => store.listSessions(folder === undefined ? undefined : folder || null));
+// The chat waits for its usage to come back.
+ipcMain.handle('ai:continueNow', (_e, id) => { const s = store.getSession(id); if (!s || !s.resume) throw new Error('This chat isn\'t waiting any more.'); engine.clearCooldowns(s.resume.providerId); return engine.send({ ...resume.request(s), auto: 0 }, ev => emitAiEvent(id, ev)).then(() => true); });
+ipcMain.handle('ai:stopWaiting', (_e, id) => { const s = store.getSession(id); if (s && s.resume && !engine.isRunning(id)) { delete s.resume; store.saveSession(s); } return s; });
+
+ipcMain.handle('chats:list', (_e, folder) => store.listSessions(folder === undefined ? undefined : folder || null).map(s => ({ ...s, running: engine.isRunning(s.id) })));
 ipcMain.handle('chats:get', (_e, id) => store.getSession(id));
 ipcMain.handle('chats:create', (_e, folder, providerId) => store.createSession(folder, providerId || store.loadConfig().defaultProvider));
 ipcMain.handle('chats:patch', (_e, id, patch) => {
   const s = store.getSession(id); if (!s) throw new Error('Not found');
   if (typeof patch.title === 'string' && patch.title.trim()) s.title = patch.title.trim().slice(0, 100);
   if (typeof patch.providerId === 'string') s.providerId = patch.providerId;
-  if (patch.contextMode === 'compact' || patch.contextMode === 'full') s.contextMode = patch.contextMode;
+  if (['auto', 'compact', 'full'].includes(patch.contextMode)) s.contextMode = patch.contextMode;
   if (patch.clearSummary) s.summary = null;
   return store.saveSession(s);
 });
-ipcMain.handle('chats:delete', (_e, id) => { engine.cancel(id); const s = store.getSession(id); store.deleteSession(id); if (s) memory.forgetChat(s.folder, id); return true; });
+ipcMain.handle('chats:delete', (_e, id) => { engine.cancel(id); const s = store.getSession(id); store.deleteSession(id); if (s) memory.forgetChat(s.folder, id); if (s && s.task) copies.remove(id).catch(() => {}); return true; });
+
+// ---------- Git and parallel tasks ----------
+/** Errors keep their kind, so the window can offer the right next step. */
+const gently = fn => async (_e, ...a) => { try { return await fn(...a); } catch (e) { return { error: e.message, kind: e.kind || 'error', done: e.done, from: e.from }; } };
+ipcMain.handle('git:status', gently(folder => git.status(folder)));
+ipcMain.handle('git:files', gently(folder => git.files(folder)));
+ipcMain.handle('git:save', gently((folder, what) => git.save(folder, what)));
+ipcMain.handle('git:pull', gently(folder => git.pull(folder)));
+ipcMain.handle('git:home', gently(folder => git.home(folder)));
+ipcMain.handle('git:connect', gently(async (folder, url) => {
+  url = String(url || '').trim(); if (/^[\w.-]+\/[\w.-]+$/.test(url)) url = `https://github.com/${url}`;
+  if (!git.webUrl(url)) throw new Error('This doesn\'t look like the address of a GitHub project.');
+  await git.git(folder, ['remote', 'add', 'origin', url]); return git.files(folder);
+}));
+ipcMain.handle('git:message', gently(async (folder, paths, { providerId, model } = {}) => { const r = await engine.oneShot(providerId, await git.messagePrompt(folder, paths), { model, effort: '' }); return { text: git.cleanMessage(r.text), by: r.provider }; }));
+/** The project gets a Git history with a first commit. Files that look like passwords stay out. */
+ipcMain.handle('git:begin', gently(async (folder, who) => {
+  let s = await git.files(folder); if (!s.installed) throw new git.GitError('missing', 'Git is not installed on this PC.');
+  if (!s.repo) s = await git.init(folder);
+  if (!s.commit && s.files.length) { const r = await git.commit(folder, { message: 'First version', paths: s.files.filter(f => !f.warn).map(f => f.path), who }); if (r.need) return r; }
+  return git.files(folder);
+}));
+
+const chatWithCopy = id => { const s = store.getSession(id); if (!s || !s.task) throw new Error('This chat has no copy of its own.'); if (engine.isRunning(id)) throw new Error('The AI is still working. Wait until it has finished, or stop it.'); return s; };
+const busyIn = folder => engine.runningIds().some(id => { const s = store.getSession(id); return s && String(s.folder || '').toLowerCase() === folder.toLowerCase(); });
+/** The chat goes on in the project itself. */
+function backToProject(s, text, extra) {
+  s.folder = s.task.root; delete s.task; s.seen = {};
+  s.messages.push({ id: store.newId(), role: 'notice', content: text, at: Date.now(), ...extra }); return store.saveSession(s);
+}
+ipcMain.handle('tasks:create', gently(async (folder, providerId) => {
+  const s = store.createSession(folder, providerId || store.loadConfig().defaultProvider);
+  try { Object.assign(s, await copies.create(s.id, folder)); return store.saveSession(s); } catch (e) { store.deleteSession(s.id); throw e; }
+}));
+ipcMain.handle('tasks:state', gently(id => { const s = store.getSession(id); if (!s || !s.task) throw new Error('This chat has no copy of its own.'); return copies.state(s.task); }));
+ipcMain.handle('tasks:add', gently(async id => {
+  const s = chatWithCopy(id), root = s.task.root; if (busyIn(root)) throw new Error('Another AI is working in the project right now. Wait until it has finished, or stop it.');
+  let record = null; try { record = await changes.begin(root); } catch (_) { /* too many files: works, only without undo */ }
+  try {
+    const r = await copies.add(s.task); if (r.conflicts.length) return { conflicts: r.conflicts };
+    let set = null; try { set = record && await record.next(); } catch (_) {}
+    const text = [r.count ? `Added to your project: ${r.count} file${r.count === 1 ? '' : 's'}. This chat now works in the project itself.` : 'There was nothing to add. This chat now works in the project itself.', r.left.length ? `Your own version was kept of: ${r.left.slice(0, 5).join(', ')}.` : ''].filter(Boolean).join(' ');
+    if (set) for (const m of s.messages) delete m.changes; // one list with everything instead: undo has to work on the project now
+    const saved = backToProject(s, text, set ? { changes: set } : {}); await copies.remove(id); return { session: saved, count: r.count };
+  } finally { if (record) record.end(); }
+}));
+ipcMain.handle('tasks:sync', gently(async id => { const s = chatWithCopy(id), r = await copies.sync(s.task); s.task.base = r.base; store.saveSession(s); return { conflicts: r.conflicts }; }));
+ipcMain.handle('tasks:discard', gently(async id => {
+  const s = chatWithCopy(id); for (const m of s.messages) delete m.changes; // those files only existed in the copy
+  const saved = backToProject(s, 'The copy and its changes were deleted. This chat now works in the project itself.'); await copies.remove(id); return { session: saved };
+}));
+
+// ---------- updates ----------
+ipcMain.handle('update:get', () => updater ? updater.get() : { state: 'none' });
+ipcMain.handle('update:check', () => updater.check(true));
+ipcMain.handle('update:install', () => {
+  if (engine.runningIds().length) throw new Error('An AI is still working. Restart when it has finished.');
+  updater.install(); setTimeout(() => app.quit(), 300); return true;
+});
 
 ipcMain.handle('state:get', () => store.loadState());
 ipcMain.handle('state:set', (_e, patch) => { const s = Object.assign(store.loadState(), patch); store.saveState(s); return s; });
@@ -392,7 +461,7 @@ ipcMain.handle('win:action', (_e, a) => {
 // ---------- start ----------
 app.whenReady().then(async () => {
   store.init(process.env.CODIDOR_DATA || path.join(app.getPath('userData'), 'data'));
-  changes.clean();
+  changes.clean(); copies.init(store.dataDir());
   agents.init(store.dataDir());
   usage.init(store.dataDir());
   projects.init(store.dataDir()); memory.init(store.dataDir());
@@ -425,6 +494,10 @@ app.whenReady().then(async () => {
   });
   buildMenu();
   createWindow();
+  waiter = resume.start({ store, engine, emit: emitAiEvent });
+  copies.cleanUp(store).catch(() => {});
+  updater = update.create({ version: app.getVersion(), dir: path.join(store.dataDir(), 'updates'), enabled: app.isPackaged && !process.env.CODIDOR_DATA, auto: () => store.loadConfig().autoUpdate !== false, onState: s => send('update:state', s) });
+  updater.start();
   const folder = folderFromArgv(process.argv);
   if (folder) win.webContents.once('did-finish-load', () => send('app:openFolder', folder));
 });

@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const copies = require('./copies');
 
 let FILE = null, items = [];
 const norm = f => path.resolve(String(f || '')).replace(/[\\/]+$/, '').toLowerCase();
@@ -17,7 +18,7 @@ function persist() { const tmp = FILE + '.tmp'; fs.writeFileSync(tmp, JSON.strin
 function list() {
   return items.map(p => Object.assign({}, p, { exists: fs.existsSync(p.folder) })).sort((a, b) => (b.lastOpened || 0) - (a.lastOpened || 0));
 }
-const byFolder = folder => folder ? items.find(p => norm(p.folder) === norm(folder)) || null : null;
+const byFolder = folder => folder ? items.find(p => norm(p.folder) === norm(copies.rootOf(folder))) || null : null;
 
 function save(input) {
   const name = String(input.name || '').trim();

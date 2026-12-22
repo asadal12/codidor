@@ -30,6 +30,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "Copyright 2026 Ali Arshad Sadal"
 
 !include "MUI2.nsh"
+!include "FileFunc.nsh"
 !define MUI_ICON "icon.ico"
 !define MUI_UNICON "icon.ico"
 !define MUI_ABORTWARNING
@@ -78,6 +79,13 @@ Section "Codidor" SecMain
   WriteRegStr HKCU "${UNINSTKEY}" "UninstallString" '"$INSTDIR\Uninstall ${APPNAME}.exe"'
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
+
+  ; Codidor updates itself with "/S /RESTART": no windows, and it opens again afterwards.
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/RESTART" $R1
+  IfErrors +2
+    Exec '"$INSTDIR\${APPNAME}.exe"'
 SectionEnd
 
 Section "Uninstall"

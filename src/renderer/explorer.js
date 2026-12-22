@@ -113,7 +113,7 @@ const Explorer = (() => {
     await render();
     Welcome.render();
     await Projects.onFolderOpened();
-    Search.folderChanged();
+    Search.folderChanged(); Work.folderChanged();
     await Chat.openForFolder();
   }
   C.fs.onChanged(paths => { onChanged(paths); Editor.externalChange(paths); });

@@ -198,4 +198,19 @@ async function resolveModel(p) {
   return '';
 }
 
-module.exports = { list, resolveModel, clear: () => cache.clear(), mergeClaude, claudeAlias, claudeFallback };
+/**
+ * Roughly how capable a model is: 3 = large, 2 = medium, 1 = small, 0 = unknown. Only used to decide how much of the chat
+ * the next AI should get, so a wrong guess costs a few tokens, never the work.
+ */
+function strength(id) {
+  const m = String(id || '').toLowerCase();
+  if (!m) return 0;
+  if (/haiku|(^|[-_.])(mini|nano|lite|luna|small|tiny|reserve)([-_.]|$)/.test(m)) return 1;
+  if (/sonnet|(^|[-_.])(flash|terra|medium)([-_.]|$)/.test(m)) return 2;
+  if (/opus|fable|mythos|(^|[-_.])(pro|sol|ultra|large)([-_.]|$)|^gpt-\d+(\.\d+)?(-codex)?$/.test(m)) return 3;
+  return 0;
+}
+/** true = the next model is clearly weaker than the one before. */
+const weaker = (from, to) => { const a = strength(from), b = strength(to); return !!(a && b && b < a); };
+
+module.exports = { strength, weaker, list, resolveModel, clear: () => cache.clear(), mergeClaude, claudeAlias, claudeFallback };

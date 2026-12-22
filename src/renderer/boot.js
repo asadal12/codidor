@@ -5,7 +5,7 @@
   Kit.applyTheme(); Kit.applyPrefs();
   restoreLayout();
   const st = await C.ai.state();
-  App.config = st.config; App.cooldowns = st.cooldowns; App.version = st.version;
+  App.config = st.config; App.cooldowns = st.cooldowns; App.version = st.version; Chat.setRunning(st.running);
   App.accInfo = await C.acc.info();
   Chat.renderProviders(); Chat.updateStatusAI();
   Explorer.render(); Welcome.render(); Accounts.renderAll();
@@ -29,7 +29,7 @@
   if (App.state.lastFolder) await Explorer.openFolder(App.state.lastFolder);
   else await Chat.openForFolder();
 
-  Phone.init();
+  Phone.init(); Work.init();
 
   // Check which AIs are connected (runs the official tools briefly).
   await Accounts.refresh();

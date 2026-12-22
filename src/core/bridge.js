@@ -373,7 +373,7 @@ async function handleApi(req, res, url) {
       const patch = await readJsonBody(req);
       if (typeof patch.title === 'string' && patch.title.trim()) s.title = patch.title.trim().slice(0, 100);
       if (typeof patch.providerId === 'string') s.providerId = patch.providerId;
-      if (patch.contextMode === 'compact' || patch.contextMode === 'full') s.contextMode = patch.contextMode;
+      if (['auto', 'compact', 'full'].includes(patch.contextMode)) s.contextMode = patch.contextMode;
       if (patch.clearSummary) s.summary = null;
       const saved = deps.store.saveSession(s);
       broadcast('sessions:changed', { id });
@@ -384,6 +384,7 @@ async function handleApi(req, res, url) {
       const gone = deps.store.getSession(id);
       deps.store.deleteSession(id);
       if (gone) memory.forgetChat(gone.folder, id);
+      if (gone && gone.task) require('./copies').remove(id).catch(() => {});
       broadcast('sessions:changed', { id, deleted: true });
       return sendJson(res, 200, { ok: true });
     }

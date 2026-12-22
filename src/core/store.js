@@ -39,7 +39,8 @@ function loadConfig() {
   const { claudeAlias } = require('./models');
   for (const p of cfg.providers) if (p.models === 'claude' && p.model) p.model = p.model === 'default' ? '' : claudeAlias(p.model) || String(p.model).replace(/^(claude-(?:opus|sonnet)-5(?:-\d+)?)\[1m\]$/, '$1');
   // v2 -> v3: Codex used whatever model was in its own config file, which can be outdated. Use the account default.
-  if ((cfg.version || 0) < 3) { cfg.version = 3; writeJson(CONFIG, cfg); }
+  // v3 -> v4: "summary" was only the preset. The new preset decides by how strong the next AI is.
+  if ((cfg.version || 0) < 4) { cfg.version = 4; if (cfg.handoffContext === 'compact') cfg.handoffContext = 'auto'; writeJson(CONFIG, cfg); }
   const ids = cfg.providers.map(p => p.id);
   cfg.order = (Array.isArray(cfg.order) ? cfg.order : []).filter(id => ids.includes(id)).concat(ids.filter(id => !(cfg.order || []).includes(id)));
   return cfg;
@@ -65,8 +66,8 @@ function listSessions(folder) {
   const norm = f => (f || '').toLowerCase();
   return fs.readdirSync(SESS).filter(f => f.endsWith('.json')).map(f => {
     const s = readJson(path.join(SESS, f), null); if (!s) return null;
-    return { id: s.id, title: s.title, folder: s.folder, updatedAt: s.updatedAt, providerId: s.providerId, count: s.messages.length };
-  }).filter(s => s && (folder === undefined || norm(s.folder) === norm(folder))).sort((a, b) => b.updatedAt - a.updatedAt);
+    return { id: s.id, title: s.title, folder: s.folder, updatedAt: s.updatedAt, providerId: s.providerId, count: s.messages.length, task: s.task, resume: s.resume };
+  }).filter(s => s && (folder === undefined || norm(s.task ? s.task.root : s.folder) === norm(folder))).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 module.exports = { init, newId, validId, loadConfig, saveConfig, loadState, saveState, getSession, saveSession, createSession, deleteSession, listSessions, scratch: id => path.join(WORK, id), dataDir: () => DATA };

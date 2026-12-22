@@ -84,11 +84,12 @@ const Settings = (() => {
           row('Continue with the next AI', 'When an AI runs out of usage or fails, the next one in your list takes over.', toggle('Continue with the next AI', c.autoSwitch, v => set('autoSwitch', v))),
           row('Stop shortly before the limit', 'Saves the work and hands it over in time. Only works when the AI\'s provider shows how much is left.', toggle('Stop shortly before the limit', early, v => set('proactiveHandoff', v, true))),
           early ? row('Stop when this much is left', '', select('Stop when this much is left', [1, 2, 5, 10, 20].map(n => [n, n + '%']), c.handoffRemainingPercent || 2, v => set('handoffRemainingPercent', Number(v))), 'sub') : null,
+          row('Continue by itself when usage is back', 'When no AI has usage left, the chat waits and goes on at the reset. Codidor has to be open.', toggle('Continue by itself when usage is back', c.autoContinue !== false, v => set('autoContinue', v))),
           row('Try an AI again after', cooling.length ? `Waiting now: ${cooling.map(p => p.name).join(', ')}` : 'Only used when the AI doesn\'t say when its usage is back.', [
             cooling.length ? button('Try now', async () => { App.cooldowns = await C.ai.clearCooldowns(); Chat.renderProviders(); draw(); flash('Done'); }) : null,
             select('Try an AI again after', [[15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [300, '5 hours']], c.cooldownMinutes, v => set('cooldownMinutes', Number(v)))])),
         group('What the next AI gets',
-          row('From the chat so far', 'A summary uses less of your plan. Short chats are always passed on whole.', seg('From the chat so far', [['compact', 'A summary'], ['full', 'Everything']], c.handoffContext || 'compact', v => set('handoffContext', v))),
+          row('From the chat so far', 'Automatic: a stronger AI gets a summary, a smaller one gets the chat itself for longer. In studies each did better that way. Short chats are always passed on whole.', seg('From the chat so far', [['auto', 'Automatic'], ['compact', 'A summary'], ['full', 'Everything']], c.handoffContext || 'auto', v => set('handoffContext', v))),
           row('Round table', 'Up to two other AIs check each summary and say why. More careful, but uses more of your plans.', toggle('Round table', c.roundTable !== false, v => set('roundTable', v))))
       ];
     } },
@@ -118,7 +119,7 @@ const Settings = (() => {
     } },
     about: { t: 'About', i: 'info', build() {
       return [
-        group('', row('Codidor', App.version ? `Version ${App.version}` : ''), row('How Codidor works', '', button('Read', help)),
+        group('', row('Codidor', Work.updateText(), Work.updateButton()), row('Get new versions by itself', 'Downloaded in the background from GitHub. Installed only when you click.', toggle('Get new versions by itself', App.config.autoUpdate !== false, v => set('autoUpdate', v))), row('How Codidor works', '', button('Read', help)),
           row('Your chats and settings', 'Everything is saved on this PC.', button('Open folder', () => C.win.action('dataFolder')))),
         group('', row('Reset all settings', 'Back to how Codidor was at the start. Your API keys are removed. Chats, projects and notes stay.', button('Reset…', reset, { class: 'set-danger' })))
       ];
@@ -255,7 +256,11 @@ const Settings = (() => {
 
 **Memory.** When you decide something in a chat, Codidor keeps it for the project. New chats know it, whichever AI you use. File › What your AIs remember shows, changes and deletes the notes.
 
-**Switching.** If an AI runs out of usage, is not signed in or fails, the next AI in your list answers instead, with the same context. You can change this under Settings › Switching AIs.
+**Switching.** If an AI runs out of usage, is not signed in or fails, the next AI in your list answers instead, with the same context. If none has usage left, the chat waits and continues by itself when the first one is back. You can change this under Settings › Switching AIs.
+
+**Several tasks at once.** *New task in its own copy* (in Chats) gives an AI a separate copy of your project. Other chats go on at the same time, and nobody gets in the way. When you like the result, click *Add to project*. This needs Git.
+
+**Commits and pull requests.** The line above your files shows what changed. *Commit* saves a version, sends it to GitHub or opens a pull request.
 
 **Permissions** (when a folder is open):
 - **Ask**: the AI only answers.
@@ -271,5 +276,5 @@ const Settings = (() => {
     });
   }
   $('#actSettings').onclick = () => open();
-  return { open, help, refresh };
+  return { open, help, refresh, updated: () => { if (isOpen() && page === 'about') draw(); } };
 })();

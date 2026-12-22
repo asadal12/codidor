@@ -5,12 +5,13 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const copies = require('./copies');
 
 const NOTE_CHARS = 500, INDEX_CHARS = 2000, MAX_NOTES = 200, MAX_CHATS = 200;
 let ROOT = null;
 function init(dataDir) { ROOT = path.join(dataDir, 'memory'); }
 
-const norm = f => path.resolve(String(f)).replace(/[\\/]+$/, '').toLowerCase();
+const norm = f => path.resolve(String(copies.rootOf(f))).replace(/[\\/]+$/, '').toLowerCase();
 const dirFor = folder => path.join(ROOT, crypto.createHash('sha1').update(norm(folder)).digest('hex').slice(0, 16));
 const chatsDir = folder => path.join(dirFor(folder), 'chats');
 const notesFile = folder => path.join(dirFor(folder), 'notes.json');

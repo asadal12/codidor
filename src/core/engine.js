@@ -16,6 +16,8 @@ const usage = require('./usage');
 const projects = require('./projects');
 const changes = require('./changes');
 const memory = require('./memory');
+const resume = require('./resume');
+const copies = require('./copies');
 
 /** Run one AI with its chosen model and effort. Retries without the effort flag if the tool doesn't know it. */
 async function runOne(p, ctx, opts, emit) {
@@ -48,7 +50,7 @@ function activeCooldowns() {
   for (const [id, t] of Object.entries(cooldowns)) if (t > now) out[id] = t; else delete cooldowns[id];
   return out;
 }
-function clearCooldowns() { for (const k of Object.keys(cooldowns)) delete cooldowns[k]; }
+function clearCooldowns(id) { for (const k of Object.keys(cooldowns)) if (!id || k === id) delete cooldowns[k]; }
 
 function pickNext(cfg, tried) {
   for (const id of cfg.order) {
@@ -126,8 +128,14 @@ function handoff(sessionId, request) {
   return true;
 }
 
-/** From how many new characters a summary is worth it for this AI. A small context window needs one earlier. */
-const summaryFrom = (cfg, p) => Math.min((Number.isFinite(cfg.summaryFromTokens) ? cfg.summaryFromTokens : 6000) * 4, (Number(p && p.maxContextChars) || 300000) / 3);
+/**
+ * From how many new characters a summary is worth it for this AI. A small context window needs one earlier.
+ * "Automatic": studies on switching models found that a stronger model works better (and cheaper) from a summary than from a
+ * weaker model's whole history, while a weaker model does better with the history itself. So a weaker one gets the chat for longer.
+ */
+const WEAKER_TOKENS = 40000;
+const summaryFrom = (cfg, p, weaker) => Math.min((Number.isFinite(cfg.summaryFromTokens) ? weaker ? Math.max(cfg.summaryFromTokens, WEAKER_TOKENS) : cfg.summaryFromTokens : 6000) * 4, (Number(p && p.maxContextChars) || 300000) / 3);
+const modeOf = m => ['compact', 'full', 'auto'].includes(m) ? m : null;
 
 /**
  * Make sure the next AI doesn't have to read much more than a checkpoint. In a short chat, or shortly after the last
@@ -198,7 +206,7 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
   const cfg = store.loadConfig(), tried = new Set(), notices = [], attempts = [], freshRetry = new Set(), noted = new Set();
   let p = providerById(cfg, startId) || pickNext(cfg, tried);
   const folder = ctxOpts.folder && fs.existsSync(ctxOpts.folder) ? ctxOpts.folder : null;
-  let contextMode = (ctxOpts.contextMode || session.contextMode) === 'full' ? 'full' : 'compact';
+  let wanted = ctxOpts.contextMode || session.contextMode, contextMode = wanted === 'full' ? 'full' : 'compact';
   const keyOf = id => ctxOpts.seenKey ? ctxOpts.seenKey(id) : id;
   while (p) {
     if (signal.aborted) throw new ProviderError('cancelled', 'Stopped.');
@@ -240,7 +248,7 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
       const previous = [...session.messages].reverse().find(m => m.role === 'assistant' && !m.error);
       const news = !canResume ? null : ctxOpts.newMessages ? ctxOpts.newMessages(saved) : newSince(session, saved.lastId); let long = false;
       if (previous && contextMode === 'compact' && !ctxOpts.scratchKey && !ctxOpts.noCheckpoint) {
-        const from = summaryFrom(cfg, p), outgoing = providerById(cfg, previous.providerId);
+        const outgoing = providerById(cfg, previous.providerId), from = summaryFrom(cfg, p, wanted === 'auto' && models.weaker(previous.model || (outgoing && outgoing.model), part.model));
         // An AI that continues its own session only needs a summary of what the others did, if that is long.
         long = !!news && handoffs.pending({ messages: news }) > from;
         if (!news || long) {
@@ -305,25 +313,26 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
       if (kind === 'stop_failed') {
         const last = [...session.messages].reverse().find(m => m.role === 'assistant' && !m.error);
         if (last) session.handoff = { text: handoffs.fallback(session, e.message), afterId: last.id, at: Date.now(), providerId: p.id, reason: e.message, generated: false };
-        store.saveSession(session); throw new ProviderError('paused', e.message);
+        store.saveSession(session); throw Object.assign(new ProviderError('paused', e.message), { stuck: true });
       }
       if (transfer || kind === 'limit') {
         if (!transfer || (!transfer.providerId && !transfer.context)) cooldowns[p.id] = (transfer && transfer.resetAt) || e.resetAt || Date.now() + (Number(cfg.cooldownMinutes) || 60) * 60000;
       }
       attempts.push(`${p.name}: ${transfer ? transfer.reason : shortMsg(e.message)}`);
       if (transfer && transfer.providerId) {
-        contextMode = transfer.contextMode === 'full' ? 'full' : 'compact';
-        session.contextMode = contextMode; store.saveSession(session);
+        wanted = modeOf(transfer.contextMode) || 'compact'; contextMode = wanted === 'full' ? 'full' : 'compact';
+        session.contextMode = wanted; store.saveSession(session);
         if (overrides) overrides[transfer.providerId] = { model: transfer.model || '', effort: transfer.effort || '' };
         if (transfer.providerId === p.id) freshRetry.add(p.id); // the user wants this AI to start again with less
       }
       const next = transfer && transfer.providerId ? providerById(cfg, transfer.providerId) : cfg.autoSwitch && kind !== 'context' ? pickNext(cfg, tried) : null;
       // Also without a next AI, so the work is ready for whoever continues. The full chat needs no checkpoint: everything is in it.
-      if (contextMode === 'compact') await checkpoint(session, p, transfer ? transfer.reason : e.message, signal, emit, { from: summaryFrom(cfg, next || p), next, ask: !!transfer || !['limit', 'auth', 'missing'].includes(kind) });
+      const down = wanted === 'auto' && next && models.weaker(part.model, await models.resolveModel({ ...next, ...(overrides && overrides[next.id]) }));
+      if (contextMode === 'compact') await checkpoint(session, p, transfer ? transfer.reason : e.message, signal, emit, { from: summaryFrom(cfg, next || p, down), next, ask: !!transfer || !['limit', 'auth', 'missing'].includes(kind) });
       if (signal.aborted) throw new ProviderError('cancelled', 'Stopped.');
       if (!next) {
         const err = new ProviderError(transfer ? 'paused' : kind, transfer ? `Work saved. ${transfer.reason}. Choose another AI and send Continue when ready.` : attempts.join('\n'));
-        err.providerName = p.name; throw err;
+        err.providerName = p.name; if (transfer) err.saved = `Work saved. ${transfer.reason}.`; throw err;
       }
       if (ctxOpts.onLeg) await ctxOpts.onLeg(p, kept);
       const n = { text: `${p.name}: ${transfer ? transfer.reason : KIND_TEXT[kind] || 'failed'}. Work saved, continuing with ${next.name} using ${contextMode === 'full' ? 'the full chat' : handoffs.base(session).handoff ? 'a compact handoff' : 'the chat'}.`, kind: 'handoff', pid: p.id };
@@ -363,12 +372,13 @@ function remember(session, r, msgId, asked) {
 const noRecord = new Set(); // folders where the user already knows that changes can't be recorded
 
 /** Send a message (or regenerate). emit(ev) streams progress. Resolves with the saved session. */
-async function send({ sessionId, content, providerId, retry, mode, activeFile, selection, model, effort, agentId, team, attachmentIds, contextMode }, emit) {
+async function send({ sessionId, content, providerId, retry, mode, activeFile, selection, model, effort, agentId, team, attachmentIds, contextMode, auto }, emit) {
   await undoing;
   let session = store.getSession(sessionId);
   if (!session) throw new Error('Chat not found');
   if (running.has(sessionId)) throw new Error('This chat is still waiting for an answer.');
   const cfg = store.loadConfig();
+  delete session.resume; // whoever writes now decides how it goes on
   providerId = providerId || session.providerId || cfg.defaultProvider;
   const replaced = []; // the answer goes, but what it changed is still in the files
   if (retry) {
@@ -384,7 +394,7 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
     if (content.startsWith('/')) {
       try { ext(); const x = plugins.expand(content, session.folder); if (x) { command = content; content = x.prompt; } } catch (e) { throw new Error(`The command couldn't be read: ${e.message}`); }
     }
-    session.messages.push({ id: store.newId(), role: 'user', content, command, attachments: files.length ? files : undefined, at: Date.now(), mode, file: activeFile || undefined, agentId: agentId || undefined, team: team && team.length ? team : undefined });
+    session.messages.push({ id: store.newId(), role: 'user', content, command, attachments: files.length ? files : undefined, at: Date.now(), mode, file: activeFile || undefined, agentId: agentId || undefined, team: team && team.length ? team : undefined, auto: auto ? true : undefined });
     if (session.title === 'New chat') session.title = (command || content).replace(/\s+/g, ' ').slice(0, 60);
   }
   if (session.undone && session.undone.length) {
@@ -392,7 +402,8 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
     if (note) u.note = [u.note, note].filter(Boolean).join('\n');
     session.undone = [];
   }
-  session.contextMode = contextMode === 'full' ? 'full' : contextMode === 'compact' ? 'compact' : session.contextMode || cfg.handoffContext || 'compact';
+  session.contextMode = modeOf(contextMode) || session.contextMode || modeOf(cfg.handoffContext) || 'auto';
+  if (session.task && activeFile) activeFile = copies.inCopy(session, activeFile);
   session.providerId = providerId;
   session.seen = session.seen || {};
   store.saveSession(session);
@@ -407,13 +418,13 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
     if (kept) kept.changes = set; else session.messages.push({ id: store.newId(), role: 'notice', content: `${p.name} changed these files before it stopped.`, changes: set, at: Date.now() });
     store.saveSession(session); emit({ type: 'session', session });
   };
-  const finalize = (extra, patch) => { const f = store.getSession(sessionId) || session; f.messages.push(...replaced, ...extra); Object.assign(f, patch || {}, { seen: session.seen }); return store.saveSession(f); };
+  const finalize = (extra, patch) => { const f = store.getSession(sessionId); if (!f) return session; /* deleted meanwhile */ f.messages.push(...replaced, ...extra); Object.assign(f, patch || {}, { seen: session.seen }); return store.saveSession(f); };
   try {
     const agent = agentId ? agents.get(agentId, session.folder) : null;
     const overrides = {};
     if (model !== undefined || effort !== undefined) overrides[providerId] = { model: model || '', effort: effort || '' };
     const projText = [personal(cfg), projects.contextFor(session.folder)].filter(Boolean).join('\n\n');
-    const extraSystem = [projText, agent ? roleText(agent) : ''].filter(Boolean).join('\n\n');
+    const extraSystem = [projText, session.task ? copies.note(session) : '', agent ? roleText(agent) : ''].filter(Boolean).join('\n\n');
     const subMsgs = []; let turnExtra = ''; teamBoard = [];
     const mem = quiet(() => { const on = memory.enabled(cfg, session.folder) && fs.existsSync(session.folder); if (on) memory.backfill(session.folder, store); return on; }, false);
     if (team && team.length) {
@@ -443,7 +454,7 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
     return saved;
   } catch (e) {
     const cancelled = e.kind === 'cancelled';
-    const out = [];
+    const out = [], next = cancelled || e.stuck || e.kind === 'context' ? null : resume.plan({ cfg: store.loadConfig(), cooling: activeCooldowns(), args: { providerId, mode, model, effort, agentId, team, auto } });
     if (cancelled) {
       for (const n of teamBoard) out.push({ id: store.newId(), role: 'subagent', content: n.text, error: n.error || undefined, agentName: n.name, round: n.round, providerId: n.providerId, providerName: n.providerName, model: n.model, at: Date.now() });
       const pt = e.partial;
@@ -451,10 +462,10 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
         out.push({ id: store.newId(), role: 'assistant', stopped: true, content: memory.split(pt.text).text, thoughts: pt.thoughts || undefined, providerId: pt.provider.id, providerName: pt.provider.name, model: pt.model || undefined, effort: pt.provider.effort || undefined, activity: pt.activity.length ? pt.activity : undefined, ctx: pt.ctxInfo, mode, at: Date.now() });
         if (pt.seen) session.seen[pt.seen.key] = Object.assign(pt.seen.entry, { lastId: userMsg.id });
       } else out.push({ id: store.newId(), role: 'notice', content: 'Stopped.', at: Date.now() });
-    } else if (e.kind === 'paused') out.push({ id: store.newId(), role: 'notice', kind: 'handoff', content: e.message, at: Date.now() });
+    } else if (e.kind === 'paused') out.push({ id: store.newId(), role: 'notice', kind: 'handoff', content: (next && e.saved) || e.message, at: Date.now() });
     else out.push({ id: store.newId(), role: 'assistant', error: true, kind: e.kind, content: e.message, providerName: e.providerName || 'AI', at: Date.now() });
     const set = await changed(); if (set) out[out.length - 1].changes = set;
-    const saved = finalize(out);
+    const saved = finalize(out, { resume: next || undefined });
     emit({ type: 'done', session: saved, cooldowns: activeCooldowns(), error: cancelled || e.kind === 'paused' ? null : e.message });
     return saved;
   } finally { if (record) record.end(); running.delete(sessionId); }
@@ -582,4 +593,4 @@ async function oneShot(providerId, prompt, { model, effort, folder } = {}) {
   return { text: r.text, provider: r.provider.name };
 }
 
-module.exports = { skipTable, handoff, undo, oneShot, send, cancel, compact, test, activeCooldowns, clearCooldowns, isRunning: id => running.has(id) };
+module.exports = { skipTable, handoff, undo, oneShot, send, cancel, compact, test, activeCooldowns, clearCooldowns, isRunning: id => running.has(id), runningIds: () => [...running.keys()] };

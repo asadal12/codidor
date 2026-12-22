@@ -1,22 +1,28 @@
 # Codidor
 
-I pay for Claude, ChatGPT and Google's AI plan. Every few hours one of them tells me I've hit my limit, and I have to copy the whole conversation into another app and explain everything again.
+**Never lose your work at a usage limit.** Codidor is a code editor for Windows, Mac and Linux where Claude, ChatGPT and Gemini share one chat, using the plans you already pay for.
 
-Codidor fixes that for me. It's a small code editor for Windows where all three AIs sit in the same chat. When Claude runs out, ChatGPT picks up with the full conversation, then Gemini if needed. You don't have to switch apps or paste anything.
+- **One AI runs out, the next one carries on.** It knows what was said, what was done and which files changed. You don't paste or explain anything.
+- **All of them run out? The chat waits** and continues by itself when the first one is back.
+- **Made to save tokens, and measured.** With project memory, a new chat needed about 31% fewer tokens until the result was right than one without. That is from [my own small test](research/memory-study/README.md#results) with Claude and ChatGPT, not with Gemini, so take it as a hint and not as a promise.
+
+I built it because I pay for all three, and every few hours one of them told me I'd hit my limit in the middle of something.
 
 ![Codidor with a chat that moved from Claude to ChatGPT](docs/screenshots/main.png)
 
 ## Download
 
-**Windows:** get `Codidor-Setup-0.15.0.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
+**Windows:** get `Codidor-Setup-0.18.0.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
 
 The installer isn't code-signed yet, so Windows will probably show "Windows protected your PC". Click **More info** and then **Run anyway**.
 
+After that, Codidor gets new versions by itself: it downloads them from this page in the background, checks that the file is complete and unchanged, and installs when you click **Update ready**. You can turn the download off in Settings. On Mac and Linux it tells you about a new version and opens the download.
+
 **Mac:** get the `.dmg` for your Mac from the same page (`arm64` for Apple silicon, `x64` for Intel) and drag Codidor to Applications. The app isn't signed or notarized, so macOS may say it can't be opened. Right-click it, choose **Open**, or run `xattr -cr /Applications/Codidor.app` once in the Terminal. The Mac build is new and I haven't been able to test it on a real Mac yet.
 
-**Linux:** get `Codidor-0.15.0-linux-x86_64.AppImage` from the same page, make it executable (`chmod +x Codidor-*.AppImage`) and start it. If it asks for FUSE, install `libfuse2` (on Ubuntu 24.04 and newer: `libfuse2t64`) or start it with `--appimage-extract-and-run`. The Linux build is new and not tested much yet.
+**Linux:** get `Codidor-0.18.0-linux-x86_64.AppImage` from the same page, make it executable (`chmod +x Codidor-*.AppImage`) and start it. If it asks for FUSE, install `libfuse2` (on Ubuntu 24.04 and newer: `libfuse2t64`) or start it with `--appimage-extract-and-run`. The Linux build is new and not tested much yet.
 
-**Android:** you don't need an app to use Codidor on your phone, the browser is enough (see [On your phone](#whats-in-it)). If you prefer an app, get `Codidor-Android-0.15.0.apk` from the same page and open it on your phone. Android asks you to allow the install. The app needs Codidor on your PC.
+**Android:** you don't need an app to use Codidor on your phone, the browser is enough (see [On your phone](#whats-in-it)). If you prefer an app, get `Codidor-Android-0.18.0.apk` from the same page and open it on your phone. Android asks you to allow the install. The app needs Codidor on your PC.
 
 ## Getting started
 
@@ -38,13 +44,15 @@ That means:
 
 If an AI hits its limit, isn't signed in, or fails, the next AI in your list answers instead. A small marker in the chat shows where the switch happened, and the line on the left changes color with each AI.
 
+If no AI has usage left, the chat waits. Above the message box you see when it goes on and with which AI, and you can stop that or try right away. Codidor has to be open at that time. If your PC was off for longer, it asks you first.
+
 The AIs don't just see each other's answers. They also get the thinking behind the last answer and a list of what was done (files read and changed, commands run), so the next one doesn't redo work or guess why something was done. With **The full chat** (in the **+** menu) they get the thinking behind every answer.
 
 To save tokens, nothing is sent twice. When an AI answers again, it continues its own session and only gets what's new since its last reply, for example what ChatGPT did in between. It still knows the whole chat. Each answer shows how many tokens were sent and how many were saved. You can turn this off in Settings.
 
-Switching is kept cheap too, based on [published research](research/handoff-study/README.md#saving-tokens-when-switching): a short chat is passed on as it is, because a summary would cost more than it saves. Only a long one is summarized, and the next summary updates the last one instead of reading everything again. Your own messages are always included when a summary is written.
+Switching is kept cheap too, based on [published research](research/handoff-study/README.md#saving-tokens-when-switching): a short chat is passed on as it is, because a summary would cost more than it saves. Only a long one is summarized, and the next summary updates the last one instead of reading everything again. How long is long depends on who takes over: in those studies a stronger model did better with a summary, and a weaker one did better with the conversation itself, so a smaller model gets the chat as it is for longer. Your own messages are always included when a summary is written.
 
-**Project memory.** When you decide something in a chat, the AI that is answering writes one short line about it, and Codidor keeps it for the project. A new chat knows it, whichever AI you use, so you don't have to keep one endless chat or say things twice. Earlier chats can also be searched by the AIs. No extra AI runs for this. In a [test with Claude and ChatGPT](research/memory-study/README.md#results), a new chat with memory needed about 30% fewer tokens until the result was right than one without, and about 15% fewer than continuing the old chat. You can see, change and delete everything under **File → What your AIs remember**, and turn it off there or in Settings. Everything stays on your PC, but each AI you use gets the notes. Keys and passwords are left out as far as Codidor recognizes them.
+**Project memory.** When you decide something in a chat, the AI that is answering writes one short line about it, and Codidor keeps it for the project. A new chat knows it, whichever AI you use, so you don't have to keep one endless chat or say things twice. Earlier chats can also be searched by the AIs. No extra AI runs for this. In a [test with Claude and ChatGPT](research/memory-study/README.md#results), a new chat with memory needed about 31% fewer tokens until the result was right than one without, and about 15% fewer than continuing the old chat. You can see, change and delete everything under **File → What your AIs remember**, and turn it off there or in Settings. Everything stays on your PC, but each AI you use gets the notes. Keys and passwords are left out as far as Codidor recognizes them.
 
 **Settings.** Everything is in clear sections with a search, and each change is saved right away. You can choose the language of the answers, write instructions that every AI follows, pick a model for each AI, get a notification when an answer is ready, and keep the PC awake while an AI works.
 
@@ -68,7 +76,11 @@ You can see every file it reads or edits and every command it runs while it work
 
 **Search.** Ctrl+Shift+F searches all files in your project, with match case, whole word, regex and file filters. Click a result to jump to that line. In the Chats view you can search all your chats, and Ctrl+F finds text inside the open chat. The **Chat** button at the top right (or Ctrl+Alt+B) hides the chat when you want the whole screen for code.
 
-**Handoff.** When an AI's plan is almost used up (98% by default, you can change the reserve in Settings), Codidor stops it, saves what it had done, writes a short checkpoint and carries on with the next AI. Percentages only count when the provider reports them clearly, and some providers don't, so a single long request can still run into the limit first. You can also switch yourself in the middle of a task: pick another AI and click **Switch now**. In the **+** menu you choose whether the next AI gets a summary or the full chat.
+**Handoff.** When an AI's plan is almost used up (98% by default, you can change the reserve in Settings), Codidor stops it, saves what it had done, writes a short checkpoint and carries on with the next AI. Percentages only count when the provider reports them clearly, and some providers don't, so a single long request can still run into the limit first. You can also switch yourself in the middle of a task: pick another AI and click **Switch now**. In the **+** menu you choose whether the next AI gets a summary or the full chat, or leave that to Codidor.
+
+**Several tasks at once.** Chats can work at the same time. With **New task in its own copy** (in the Chats view) an AI gets a separate copy of your project, including what you haven't committed yet, so it never gets in the way of you or another AI. When you like the result, **Add to project** brings only its changes back. If you changed the same lines in the meantime, nothing is overwritten and the AI can combine both versions. You can undo it like every other change. Installed packages aren't copied. This needs [Git](https://git-scm.com/downloads).
+
+**Commits and pull requests.** The line above your files shows how many have changed. **Commit…** lets you pick the files, write a message or let your AI write it, and choose what happens: keep it on this PC, send it to GitHub, or open a pull request. Files that look like they contain passwords or keys aren't selected. Codidor uses the Git sign-in of your PC and never overwrites anything on the server. The pull request itself opens in your browser, where you check it and confirm.
 
 **Files and photos.** Click **+**, drop files on the chat box or paste a screenshot. Up to 10 files per message, 20 MB each. Images go to the AIs that can see them, text files are sent as text.
 
@@ -123,11 +135,10 @@ npm test             # run the tests
 
 The code is in `src/`. `main.js` is the app window, `core/` handles the AIs and the shared conversation, and `renderer/` is the interface. `codidor-android/` is the phone page and the Android app, and `relay/` is the service for *From anywhere*. To run your own service: `cd relay`, `npx wrangler deploy`, and put its address into `src/core/relay.js`.
 
-**Making a release:** raise the version in `package.json`, push, then push a tag like `v0.15.0`. GitHub makes the release and attaches the Windows, Mac, Linux and Android apps.
+**Making a release:** raise the version in `package.json`, push, then push a tag like `v0.18.0`. GitHub makes the release and attaches the Windows, Mac, Linux and Android apps.
 
 ## Plans
 
-- automatic updates
 - a code-signed installer
 - asking all AIs the same question side by side
 

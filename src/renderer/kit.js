@@ -47,6 +47,9 @@ const Kit = (() => {
       { id: 'newterm', t: 'New terminal', i: 'terminal', run: () => Term.create() },
       { id: 'newchat', t: 'New chat', i: 'plus', run: () => Chat.newChat() },
       { id: 'changes', t: 'See or undo the last changes…', i: 'undo', run: () => Chat.reviewLast() },
+      { id: 'task', t: 'New task in its own copy', i: 'split', run: () => Work.newTask() },
+      { id: 'commit', t: 'Commit, send or pull request…', k: 'Ctrl Shift G', i: 'commit', run: () => Work.commit() },
+      { id: 'pull', t: 'Get the newest changes from GitHub', i: 'arrowDown', run: () => Work.pull() },
       { id: 'compact', t: 'Compact this chat', i: 'compress', run: () => $('#btnCompact').click() },
       { id: 'pickai', t: 'Choose AI, model and effort…', i: 'spark', run: () => { toggleChat(true); setTimeout(() => Chat.aiPopover(), 50); } },
       { id: 'mode-ask', t: 'Permission: Ask (answers only)', i: 'info', run: () => setMode('ask') },
@@ -144,9 +147,9 @@ const Kit = (() => {
 
   // ---------- title-bar menus ----------
   const MENUS = {
-    file: ['newproject', 'editproject', 'memory', 'open', 'newfile', '-', 'save', 'saveall', 'close', '-', 'files', '-', 'settings', '-', { t: 'Quit', run: () => C.win.action('quit') }],
+    file: ['newproject', 'editproject', 'memory', 'open', 'newfile', '-', 'save', 'saveall', 'close', '-', 'commit', 'pull', '-', 'files', '-', 'settings', '-', { t: 'Quit', run: () => C.win.action('quit') }],
     view: ['side', 'explorer', 'search', 'chats', 'agents', 'plugins', 'mcp', 'usage', '-', 'chat', 'term', 'chatfind', 'chatsearch', '-', 'theme-system', 'theme-dark', 'theme-light', '-', 'zoomin', 'zoomout', 'zoomreset', 'full'],
-    ai: ['pickai', 'newchat', 'compact', 'changes', '-', 'mode-ask', 'mode-edit', 'mode-full', 'auto', '-', 'newagent', 'agentdoc', '-', 'accounts', 'usage'],
+    ai: ['pickai', 'newchat', 'task', 'compact', 'changes', '-', 'mode-ask', 'mode-edit', 'mode-full', 'auto', '-', 'newagent', 'agentdoc', '-', 'accounts', 'usage'],
     help: ['help', { t: 'All commands…', k: 'Ctrl Shift P', run: () => open('>') }, '-', 'data', 'devtools', 'reload']
   };
   $$('#menuBar button').forEach(b => b.addEventListener('click', () => {
@@ -167,6 +170,7 @@ const Kit = (() => {
     'ctrl+p': () => open(''), 'ctrl+shift+p': () => open('>'), 'f1': () => open('>'),
     'ctrl+o': () => run('open'), 'ctrl+n': () => run('newfile'), 'ctrl+alt+s': () => run('saveall'), 'ctrl+w': () => run('close'),
     'ctrl+b': () => run('side'), 'ctrl+shift+e': () => run('explorer'), 'ctrl+shift+a': () => run('agents'), 'ctrl+shift+u': () => run('usage'),
+    'ctrl+shift+g': () => run('commit'),
     'ctrl+l': () => { toggleChat(true); Chat.focusWithSelection(); },
     'ctrl+alt+b': () => toggleChat(), 'ctrl+shift+f': () => Search.show(Editor.selection()), 'ctrl+shift+h': () => run('chatsearch'), 'ctrl+shift+x': () => run('plugins'),
     'ctrl+f': e => { if (document.activeElement && document.activeElement.closest('#chat')) { Chat.find(); return true; } return false; }, 'ctrl+j': () => run('term'), 'ctrl+`': () => run('term'),

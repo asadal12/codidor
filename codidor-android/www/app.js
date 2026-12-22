@@ -160,7 +160,7 @@
     state.cooldowns = boot.cooldowns || {};
     state.providerId = state.providerId && prov(state.providerId) ? state.providerId : (boot.config.defaultProvider || 'claude');
     state.mode = boot.config.defaultMode || 'edit';
-    state.contextMode = boot.config.handoffContext || 'compact';
+    state.contextMode = boot.config.handoffContext || 'auto';
     $('#topTitle').textContent = (api.host && api.host.name) || boot.hostname || 'Codidor';
     $('#connDot').className = 'conn-dot ok';
     renderComposerChips();
@@ -348,7 +348,7 @@
     $('#chipTeam').textContent = state.team.size ? `👥 Team (${state.team.size})` : '👥 Team';
     $('#chipTeam').classList.toggle('on', state.team.size > 0);
 
-    $('#chipContext').textContent = state.contextMode === 'full' ? 'Handoff: Full' : 'Handoff: Compact';
+    $('#chipContext').textContent = state.contextMode === 'full' ? 'Handoff: Full' : state.contextMode === 'auto' ? 'Handoff: Automatic' : 'Handoff: Compact';
   }
 
   function renderChat() {
@@ -371,6 +371,7 @@
       }
     });
 
+    if (s && s.resume && !s.resume.missed && s.resume.at > Date.now()) box.append(el('div', { class: 'notice' }, `No usage left right now. The PC continues by itself at ${new Date(s.resume.at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}.`));
     if (s && s.handoff) {
       box.append(el('details', { class: 'checkpoint' },
         el('summary', {}, 'Model handoff checkpoint'),
@@ -800,12 +801,12 @@
   };
 
   $('#chipContext').onclick = async () => {
-    state.contextMode = state.contextMode === 'compact' ? 'full' : 'compact';
+    state.contextMode = { auto: 'compact', compact: 'full' }[state.contextMode] || 'auto';
     if (state.session) {
       try { state.session = await api.patchChat(state.session.id, { contextMode: state.contextMode }); } catch (_) {}
     }
     renderComposerChips();
-    toast(state.contextMode === 'compact' ? 'Handoff mode: Compact checkpoint' : 'Handoff mode: Full chat');
+    toast({ auto: 'Handoff mode: Automatic', compact: 'Handoff mode: Compact checkpoint' }[state.contextMode] || 'Handoff mode: Full chat');
   };
 
   // ---------- Slash Commands & Attachments ----------
@@ -949,7 +950,7 @@
       const s = await api.getChat(id);
       state.session = s;
       if (s.providerId && prov(s.providerId)) state.providerId = s.providerId;
-      state.contextMode = s.contextMode || (state.config && state.config.handoffContext) || 'compact';
+      state.contextMode = s.contextMode || (state.config && state.config.handoffContext) || 'auto';
       setBusy(!!s.running);
       await Promise.all([loadModels(state.providerId), reloadFolderExtras(s.folder)]);
       renderChat();

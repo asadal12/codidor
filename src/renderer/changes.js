@@ -120,5 +120,5 @@ const Changes = (() => {
     }
     show(path);
   }
-  return { card, review };
+  return { card, review, choose };
 })();

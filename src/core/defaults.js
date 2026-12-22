@@ -13,14 +13,16 @@
 
 function defaultConfig() {
   return {
-    version: 3,
+    version: 4,
     autoSwitch: true,
     proactiveHandoff: true,
     handoffRemainingPercent: 2,
-    handoffContext: 'compact',
+    handoffContext: 'auto',  // auto = a stronger AI gets a summary, a weaker one the chat itself for longer; compact; full
     roundTable: true,        // the other AIs check a summary before it is used. Better, but costs extra
     summaryFromTokens: 6000, // compact handoff: only write a summary when more than this is new. Below that it costs more than it saves
     cooldownMinutes: 60,
+    autoContinue: true,    // no AI has usage left: continue by itself when the first one is back
+    autoUpdate: true,      // download new versions in the background
     memory: true,          // notes and earlier chats of a project for new chats
     reuseSessions: true,   // an AI that answers again only gets what is new since its last reply
     language: '',          // language of the answers; empty = the language the user writes in

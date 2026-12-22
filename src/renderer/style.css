@@ -788,3 +788,19 @@ body.light .msg.user .body { background: var(--bg-sunk); }
 .set-more summary { cursor: pointer; color: var(--muted); padding: 2px 0; } .set-tech { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; } .set-tech textarea { font-family: var(--mono); font-size: 12px; }
 body[data-chat-size=small] .msg .body { font-size: 13px; } body[data-chat-size=large] .msg .body { font-size: 16px; } body[data-chat-size=large] #input { font-size: 15.5px; }
 @media (prefers-reduced-motion: reduce) { .set-chev svg, .set-saved { transition: none; } }
+
+/* Waiting for usage, tasks in their own copy, commits, updates */
+#chatBar { display: flex; flex-direction: column; gap: 8px; } #chatBar:empty { display: none; }
+.cbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 10px 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--bg); font-size: 12.5px; line-height: 1.4; }
+.cbar > span:first-child { color: var(--accent-2); display: inline-flex; } .cbar.wait > span:first-child { color: var(--warn); }
+.cbar .cb-text { flex: 1 1 170px; min-width: 0; } .cbar .cb-text small { display: block; color: var(--muted); font-size: 11.5px; }
+.citem.works i { animation: lbpulse 1.4s ease-in-out infinite; } .citem .now { color: var(--accent-2); } .citem.unread .ct > div { font-weight: 600; }
+.git-bar { display: flex; align-items: center; gap: 8px; margin: 0 10px 8px; padding: 6px 6px 6px 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); font-size: 12px; flex: none; }
+.git-bar > span:first-child { color: var(--muted); display: inline-flex; } .git-bar .gb-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.tb-update { margin-right: 8px; color: var(--accent-2); border-color: var(--accent); background: var(--accent-wash); }
+.cm-files { border: 1px solid var(--line); border-radius: var(--r); max-height: 220px; overflow: auto; padding: 4px; flex: none; } .cm-files label { display: flex; align-items: center; gap: 9px; padding: 4px 7px; border-radius: var(--r-sm); font-size: 12.5px; cursor: pointer; } .cm-files label:hover { background: var(--hover); }
+.cm-files input { margin: 0; accent-color: var(--accent); flex: none; } .cm-files .cm-warn { color: var(--warn); font-size: 11.5px; margin-left: auto; flex: none; }
+.cm-head { display: flex; align-items: center; gap: 10px; } .cm-head b { font-weight: 600; } .cm-msg { width: 100%; resize: vertical; }
+.cm-to { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; flex: none; } .cm-to label { display: flex; align-items: center; gap: 12px; padding: 9px 12px; cursor: pointer; } .cm-to label + label { border-top: 1px solid var(--line); } .cm-to label:hover { background: var(--hover); } .cm-to label.off { opacity: .55; cursor: default; }
+.cm-to input { margin: 0; accent-color: var(--accent); flex: none; } .cm-to b { font-weight: 500; display: block; } .cm-to small { color: var(--muted); font-size: 11.5px; }
+.cm-err { padding: 9px 12px; border-radius: var(--r); background: var(--danger-wash); color: var(--text); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }

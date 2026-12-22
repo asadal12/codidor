@@ -8,7 +8,36 @@ const Chat = (() => {
   const colorOf = id => (App.prov(id) || {}).color || '#888';
   const clean = e => String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
-  C.ai.onEvent(({ sessionId, ev }) => { if (session && sessionId === session.id) handle(ev); });
+  // Several chats can work at the same time. What happens in each is kept, so it can be shown when the chat is opened.
+  const runs = new Map(), starting = new Map(), steers = new Map(), lastArgs = new Map(), unread = new Set();
+  const isOpen = id => !!session && session.id === id;
+  function record(id, ev) {
+    if (ev.type === 'done') { runs.delete(id); return; }
+    if (ev.type === 'session' && !runs.has(id)) runs.set(id, []);
+    const log = runs.get(id), last = log && log.at(-1); if (!log) return;
+    if (last && ev.type === 'delta' && last.type === 'delta') { last.text += ev.text; last.t = ev.t; }
+    else if (last && last.type === ev.type && /^(table|quota)$/.test(ev.type)) log[log.length - 1] = { ...ev };
+    else log.push({ ...ev });
+  }
+  C.ai.onEvent(({ sessionId, ev }) => {
+    ev.t = Date.now(); record(sessionId, ev); const open = isOpen(sessionId);
+    if (open && ev.type === 'session' && !busy) setBusy(true); // started by itself or from the phone
+    if (open) handle(ev);
+    if (ev.type === 'done') {
+      if (open && !starting.has(sessionId)) setBusy(false);
+      if (!open) { App.cooldowns = ev.cooldowns || {}; unread.add(sessionId); if (!steers.has(sessionId)) toast(`${ev.error ? 'No AI could answer in' : '✓ Finished:'} "${ev.session.title}"`); }
+      afterStop(sessionId, ev.session); Work.changed();
+    }
+    if (/^(session|done|waiting)$/.test(ev.type) && App.view === 'chats' && !$('#chatSearch').value.trim()) renderList();
+  });
+  /** The user corrected the AI while it worked: it has stopped now, so send that message. */
+  function afterStop(id, s) {
+    if (!steers.has(id)) return; const t = steers.get(id); steers.delete(id); status('');
+    if (isOpen(id)) { const input = $('#input'), keep = input.value; sendText(t); if (keep.trim()) { input.value = keep; autosize(); } return; }
+    const files = attachmentDrafts.get(id) || [], asked = [...s.messages].reverse().find(m => m.role === 'user'); attachmentDrafts.delete(id);
+    C.ai.send({ mode: (asked && asked.mode) || 'ask', providerId: s.providerId, ...lastArgs.get(id), sessionId: id, content: t, retry: false, attachmentIds: files.map(a => a.id) }).catch(e => toast(clean(e)));
+  }
+  function resetLive() { live = null; liveText = ''; teamBox = null; tableNode = null; run = null; clearInterval(runTimer); runTimer = 0; paintBar(); }
 
   const attachmentDrafts = new Map();
   let attaching = false;
@@ -68,6 +97,7 @@ const Chat = (() => {
     const box = $('#messages');
     track(ev);
     if (ev.type === 'session') { session = ev.session; render(); }
+    else if (ev.type === 'waiting') { session.resume = ev.resume; Work.chat(session, busy); }
     else if (ev.type === 'handoff') { tableNode = null; session.handoff = ev.checkpoint; const l = live && live.node; render(); if (l) { box.append(l); box.scrollTop = box.scrollHeight; } }
     else if (ev.type === 'table') {
       if (live) live.node.classList.add('hidden');
@@ -105,7 +135,7 @@ const Chat = (() => {
       box.append(live.node); box.scrollTop = box.scrollHeight;
       $('#stAI').textContent = `✦ ${ev.name} is working…`;
     }
-    else if (ev.type === 'model' && live) { live.who.querySelector('.mdl').textContent = [modelName($('#provider').value, ev.model), ev.effort && `effort ${ev.effort}`].filter(Boolean).join(' · '); }
+    else if (ev.type === 'model' && live) { live.who.querySelector('.mdl').textContent = [modelName(running ? running.pid : $('#provider').value, ev.model), ev.effort && `effort ${ev.effort}`].filter(Boolean).join(' · '); }
     else if (ev.type === 'activity' && live) {
       live.n++; live.acts.append(actLine(ev));
       while (live.acts.children.length > 8) live.acts.firstChild.remove();
@@ -122,13 +152,15 @@ const Chat = (() => {
     else if (ev.type === 'done') {
       live = null; teamBox = null; tableNode = null; session = ev.session; App.cooldowns = ev.cooldowns || {};
       renderProviders(); render(); renderList(); updateStatusAI();
-      if (ev.error) toast('No AI could answer. The reason is in the chat.');
+      if (ev.error && !session.resume) toast('No AI could answer. The reason is in the chat.');
     }
   }
 
   // ---------- slash commands: type / in the chat box ----------
   const BUILTIN = [
     { name: 'new', description: 'Start a new chat', run: () => newChat() },
+    { name: 'task', description: 'Start a task in its own copy, next to your other chats', run: () => Work.newTask() },
+    { name: 'commit', description: 'Commit your changes, send them to GitHub or open a pull request', run: () => Work.commit() },
     { name: 'compact', description: 'Summarize older messages to save tokens', run: () => $('#btnCompact').click() },
     { name: 'find', description: 'Find in this chat', run: () => Find.open() },
     { name: 'changes', description: 'See or undo what the AI changed last', run: () => reviewLast() },
@@ -231,7 +263,7 @@ const Chat = (() => {
   const ago = ms => { const t = Math.floor(ms / 1000); return t < 60 ? `${t}s` : `${Math.floor(t / 60)} min`; };
   const STEP_TEXT = { Read: 'Reading', Edit: 'Editing', MultiEdit: 'Editing', Write: 'Writing', NotebookEdit: 'Editing', Delete: 'Deleting', Run: 'Running', Search: 'Searching', Find: 'Looking for', Web: 'Searching the web for', Subagent: 'Running subagent', Plan: 'Planning', Skill: 'Using skill', MCP: 'Using tool', Think: 'Thinking:' };
   function track(ev) {
-    const now = Date.now();
+    const now = ev.t || Date.now();
     if (ev.type === 'session' && !run) run = { t0: now, lastAt: now, name: 'AI', color: 'var(--accent)', steps: 0, files: new Set(), step: null, team: null };
     if (!run) return;
     if (ev.type === 'start') { run.name = ev.name; run.color = ev.color; run.step = null; run.lastAt = now; if (!run.team || run.team.lead) run.aiAt = now; }
@@ -340,6 +372,7 @@ const Chat = (() => {
   };
   const metaLine = m => [m.model && m.model !== 'default' ? modelName(m.providerId, m.model) : '', m.effort && `effort ${m.effort}`].filter(Boolean).join(' · ');
   function msgNode(m, isLast) {
+    if (m.error && m.kind === 'limit' && session.resume && m === session.messages.at(-1)) return el('div', { class: 'notice handoff' }, el('span', {}, 'No AI has usage left right now.'), el('details', { class: 'small' }, el('summary', {}, 'Details'), el('div', { style: 'white-space:pre-wrap' }, m.content)), m.changes ? Changes.card(session, m, update) : null);
     if (m.role === 'notice') return el('div', { class: 'notice' + (/→|instead|switched/.test(m.content) ? ' handoff' : '') }, el('span', {}, m.content),
       m.kind === 'model' && m.pid === 'claude' ? el('button', { class: 'small', style: 'margin-left:6px', onclick: () => Accounts.update('claude') }, 'Update Claude Code') : null);
     if (m.role === 'subagent') {
@@ -348,6 +381,7 @@ const Chat = (() => {
         el('div', { class: 'body', html: m.error ? esc(m.content) : md(m.content).replace(/(^|[\s(>])@([A-Za-z][\w-]{1,40})/g, '$1<span class="mention">@$2</span>') }));
       return el('div', { class: 'msg' }, d);
     }
+    if (m.role === 'user' && m.auto) return el('div', { class: 'notice handoff' }, el('span', {}, 'Usage is back, so Codidor continued by itself.'));
     if (m.role === 'user') return el('div', { class: 'msg user' },
       (m.file || m.agentId || m.team) ? el('div', { class: 'ufile' }, [m.file ? App.base(m.file) : '', m.team ? `Team of ${m.team.length}` : ''].filter(Boolean).join('  ·  ')) : null,
       m.attachments && m.attachments.length ? attachmentNodes(m.attachments) : null,
@@ -398,7 +432,7 @@ const Chat = (() => {
       nodes[i].style.setProperty('--rail', c);
     });
     renderAttachmentTray();
-    updateMeter();
+    updateMeter(); Work.chat(session, busy);
     colorize(box);
     box.scrollTop = box.scrollHeight;
   }
@@ -477,7 +511,8 @@ const Chat = (() => {
         popItem('team', 'Work as a team', 'Several agents in parallel, one combines their work', false, () => { $('#teamBar').classList.remove('hidden'); renderTeam(); }),
         popItem('command', 'Commands and skills', 'Or type / in the message box', false, () => { const i = $('#input'); if (!i.value) i.value = '/'; i.focus(); i.dispatchEvent(new Event('input')); }),
         el('div', { class: 'pop-sep' }), el('div', { class: 'pop-sec' }, 'When another AI takes over, it gets'),
-        popItem('compress', 'A summary', 'Uses less of your plan. Short chats are still passed on whole.', ctx.value !== 'full', () => setCtx('compact')),
+        popItem('spark', 'Automatic', 'A stronger AI gets a summary, a smaller one gets the chat itself for longer.', ctx.value === 'auto', () => setCtx('auto')),
+        popItem('compress', 'A summary', 'Uses less of your plan. Short chats are still passed on whole.', ctx.value === 'compact', () => setCtx('compact')),
         popItem('files', 'The full chat', 'Nothing is left out, but it uses more.', ctx.value === 'full', () => setCtx('full')));
       const sw = el('label', { class: 'switch' }, el('input', { type: 'checkbox', checked: App.config.roundTable !== false, onchange: async e => { const cfg = JSON.parse(JSON.stringify(App.config)); cfg.roundTable = e.target.checked; App.config = await C.ai.saveConfig(cfg); } }), el('span'));
       if (ctx.value !== 'full') pop.append(el('label', { class: 'pop-foot' }, sw, el('span', {}, el('b', {}, 'Round table'), el('span', { class: 'd wrap' }, 'The other AIs check each summary and say why. More careful, but uses more.'))));
@@ -550,7 +585,7 @@ const Chat = (() => {
     sel.value = enabled.some(p => p.id === want) ? want : (enabled[0] ? enabled[0].id : '');
     sel.style.borderColor = colorOf(sel.value);
     $('#autoSwitch').checked = !!App.config.autoSwitch;
-    $('#handoffContext').value = session && session.contextMode || App.config.handoffContext || 'compact';
+    $('#handoffContext').value = session && session.contextMode || App.config.handoffContext || 'auto';
     updateModeAvailability();
     loadModels(sel.value);
   }
@@ -731,18 +766,22 @@ const Chat = (() => {
     const box = $('#chatList'); box.innerHTML = '';
     if (!list.length) box.append(el('p', { class: 'muted pad' }, 'No chats yet.'));
     for (const s of list) {
-      box.append(el('div', { class: 'citem' + (session && session.id === s.id ? ' active' : ''), onclick: () => openChat(s.id), title: s.folder || 'No folder' },
+      const works = s.running || runs.has(s.id), waits = s.resume && !s.resume.missed;
+      box.append(el('div', { class: 'citem' + (session && session.id === s.id ? ' active' : '') + (works ? ' works' : '') + (unread.has(s.id) ? ' unread' : ''), onclick: () => openChat(s.id), title: (s.task ? s.task.root : s.folder) || 'No folder' },
         el('i', { style: `background:${colorOf(s.providerId)}` }),
-        el('div', { class: 'ct' }, el('div', {}, s.title), el('small', { class: 'muted' }, (all && s.folder ? App.base(s.folder) + ' · ' : '') + new Date(s.updatedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }))),
-        el('b', { title: 'Delete', onclick: async e => { e.stopPropagation(); if (!confirm('Delete this chat?')) return; await C.chats.remove(s.id); if (session && session.id === s.id) { session = null; await openForFolder(); } renderList(); } }, '×')));
+        el('div', { class: 'ct' }, el('div', {}, s.title), el('small', { class: 'muted' }, works ? el('span', { class: 'now' }, 'Working… ') : waits ? el('span', { class: 'now' }, `Continues ${Work.when(s.resume.at)} `) : s.resume ? el('span', { class: 'now' }, 'Can continue ') : null, s.task ? 'Own copy · ' : '', (all && s.folder ? App.base(s.folder) + ' · ' : '') + new Date(s.updatedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }))),
+        el('b', { title: 'Delete', onclick: async e => { e.stopPropagation(); if (!confirm(s.task ? 'Delete this chat and its copy of the project? Changes you haven\'t added to the project are lost.' : 'Delete this chat?')) return; await C.chats.remove(s.id); if (session && session.id === s.id) { session = null; await openForFolder(); } renderList(); } }, '×')));
     }
   }
 
   // ---------- actions ----------
   async function openChat(id, msgId, findText) {
     const s = await C.chats.get(id); if (!s) return;
-    const same = session && session.id === id;
-    session = s; renderProviders(); render(); if (!same || !$('#chatSearch').value.trim()) renderList(); updateStatusAI();
+    const same = session && session.id === id, log = runs.get(id);
+    if (!same || log) resetLive();
+    session = s; unread.delete(id); setBusy(!!log || starting.has(id)); renderProviders(); render();
+    if (log) { if (!log.length) track({ type: 'session' }); for (const ev of log) handle({ ...ev }); } // catch up with what it did so far
+    if (!same || !$('#chatSearch').value.trim()) renderList(); updateStatusAI();
     if (msgId) {
       toggleChat(true);
       const n = $('#messages').querySelector(`[data-id="${msgId}"]`);
@@ -752,7 +791,6 @@ const Chat = (() => {
     App.state.lastChat = Object.assign({}, App.state.lastChat, { [App.folder || '_']: id }); C.state.set({ lastChat: App.state.lastChat });
   }
   async function newChat() {
-    if (busy) return;
     session = await C.chats.create(App.folder || null, $('#provider').value || undefined);
     await openChat(session.id); toggleChat(true);
   }
@@ -770,7 +808,6 @@ const Chat = (() => {
     renderAgents(); if (typeof Agents !== 'undefined') { Agents.render(); Agents.detect(); }
   }
   // Correct the AI while it works: Enter stops it (its work is kept) and sends your message right after.
-  let steer = null;
   function sendText(t) { $('#input').value = t; autosize(); send(); }
   function syncSendBtn() {
     const has = !!$('#input').value.trim() || pendingFiles().length > 0;
@@ -783,8 +820,8 @@ const Chat = (() => {
     if (attaching) return toast('Wait for the attachments to finish loading.');
     if (busy) {
       const t = input.value.trim();
-      if ((!t && !pendingFiles().length) || !session || steer !== null) return;
-      steer = t; input.value = ''; autosize(); syncSendBtn();
+      if ((!t && !pendingFiles().length) || !session || steers.has(session.id)) return;
+      steers.set(session.id, t); input.value = ''; autosize(); syncSendBtn();
       status('Stopping and sending your message…');
       if (run) { run.steering = true; paintBar(); }
       C.ai.cancel(session.id);
@@ -807,22 +844,23 @@ const Chat = (() => {
     const sendSessionId = session.id;
     const sendingFiles = retry ? [] : [...pendingFiles()];
     if (!retry) { attachmentDrafts.set(sendSessionId, []); renderAttachmentTray(); input.value = ''; autosize(); }
-    setBusy(true);
+    const mine = {}; starting.set(sendSessionId, mine); setBusy(true);
     try {
       await Editor.saveAll(); // the AI should see what you see
-      await C.ai.send({
+      const args = {
         sessionId: sendSessionId, content, providerId, retry, attachmentIds: sendingFiles.map(a => a.id), contextMode: $('#handoffContext').value, mode: $('#mode').disabled ? 'ask' : $('#mode').value, activeFile, selection,
         model: mv.startsWith('__') ? '' : mv, effort: $('#effort').classList.contains('hidden') ? '' : $('#effort').value,
         agentId: $('#agent').value || null, team: [...team]
-      });
+      };
+      lastArgs.set(sendSessionId, args); await C.ai.send(args);
     } catch (e) {
-      if (live) { live.node.remove(); live = null; }
+      if (live && isOpen(sendSessionId)) { live.node.remove(); live = null; }
       toast(clean(e));
       if (!retry && sendingFiles.length) { attachmentDrafts.set(sendSessionId, [...sendingFiles, ...(attachmentDrafts.get(sendSessionId) || [])]); renderAttachmentTray(); }
-      if (!retry && content && !input.value) { input.value = content; autosize(); }
+      if (!retry && content && !input.value && isOpen(sendSessionId)) { input.value = content; autosize(); }
     } finally {
-      setBusy(false); $('#stAI').textContent = ''; updateStatusAI(); if (run) { run = null; paintBar(); clearInterval(runTimer); runTimer = 0; }
-      if (steer !== null) { status(''); const t = steer; steer = null; const keep = input.value; sendText(t); if (keep.trim()) { input.value = keep; autosize(); } }
+      // A newer message may already be on its way, or another chat is open by now.
+      if (starting.get(sendSessionId) === mine) { starting.delete(sendSessionId); if (isOpen(sendSessionId) && !runs.has(sendSessionId)) { setBusy(false); updateStatusAI(); if (run) resetLive(); } }
     }
   }
   /** Another AI was picked while one is working: offer to switch right away. */
@@ -836,14 +874,14 @@ const Chat = (() => {
     const a = App.agents.find(x => x.id === $('#agent').value);
     $('#input').placeholder = busy ? `Type to correct it. ${sendKey()} stops it (its work is kept) and sends this instead.` : a ? `What should ${a.name} do now?` : 'Ask anything, or describe a change';
   }
-  function setBusy(b) { busy = b; if (b) running = { pid: $('#provider').value, model: $('#model').value }; else running = null; syncHandoff(); syncSendBtn(); hint(); $('#stop').classList.toggle('hidden', !b);  document.body.classList.toggle('ai-busy', b); }
+  function setBusy(b) { busy = b; if (b) running = { pid: $('#provider').value, model: $('#model').value }; else running = null; syncHandoff(); syncSendBtn(); hint(); $('#stop').classList.toggle('hidden', !b);  document.body.classList.toggle('ai-busy', b); Work.chat(session, b); }
   async function compact() {
     if (!session || busy) return;
     if (!confirm('Shorten this chat? The selected AI writes a summary, and the AIs get that instead of the older messages. You can still read everything here.')) return;
-    setBusy(true); status('Compacting chat…');
-    try { await C.chats.patch(session.id, { providerId: $('#provider').value }); const r = await C.ai.compact(session.id); session = r.session; App.cooldowns = r.cooldowns || {}; render(); status('Chat compacted'); }
+    const id = session.id; starting.set(id, {}); setBusy(true); status('Compacting chat…');
+    try { await C.chats.patch(id, { providerId: $('#provider').value }); const r = await C.ai.compact(id); App.cooldowns = r.cooldowns || {}; if (isOpen(id)) { session = r.session; render(); } status('Chat compacted'); }
     catch (e) { toast('Compact failed: ' + clean(e)); }
-    finally { setBusy(false); }
+    finally { starting.delete(id); if (isOpen(id)) setBusy(false); }
   }
   function mention(p) {
     toggleChat(true);
@@ -889,5 +927,9 @@ const Chat = (() => {
   $('#chatTitle').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
   setInterval(() => { if (Object.keys(App.cooldowns).length && !busy) renderProviders(); }, 60000);
 
-  return { syncKeys: () => { syncSendBtn(); hint(); }, reviewLast, reloadCommands, find: (t) => Find.open(t), colorize, renderChips, aiPopover, render, renderProviders, renderList, openForFolder, newChat, mention, focusWithSelection, updateAttach, updateStatusAI, reloadAgents, useAgent, clearModels: () => { App.models = {}; } };
+  /** Show the changed chat (its copy was added, or it stopped waiting). */
+  function update(s) { if (!s || !isOpen(s.id) || busy) return; const box = $('#messages'), top = box.scrollTop, end = box.scrollHeight - top - box.clientHeight < 80; session = s; render(); if (!end) box.scrollTop = top; renderList(); }
+  /** For a request that needs changed files. */
+  function ask(text) { if ($('#mode').value === 'ask' && !$('#mode').disabled) { $('#mode').value = 'edit'; $('#mode').dataset.touched = '1'; renderChips(); } sendText(text); }
+  return { open: openChat, update, ask, isBusy: () => busy, current: () => session, setRunning: ids => { for (const id of ids || []) if (!runs.has(id)) runs.set(id, []); }, syncKeys: () => { syncSendBtn(); hint(); }, reviewLast, reloadCommands, find: (t) => Find.open(t), colorize, renderChips, aiPopover, render, renderProviders, renderList, openForFolder, newChat, mention, focusWithSelection, updateAttach, updateStatusAI, reloadAgents, useAgent, clearModels: () => { App.models = {}; } };
 })();
