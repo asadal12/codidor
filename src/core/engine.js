@@ -9,7 +9,7 @@ const attachments = require('./attachments');
 const roundtable = require('./roundtable');
 const mcp = require('./mcp');
 const plugins = require('./plugins');
-const { runProvider, buildContext, buildDelta, systemText, usable, ProviderError } = require('./providers');
+const { runProvider, buildContext, buildDelta, personal, systemText, usable, ProviderError } = require('./providers');
 const models = require('./models');
 const agents = require('./agents');
 const usage = require('./usage');
@@ -412,7 +412,7 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
     const agent = agentId ? agents.get(agentId, session.folder) : null;
     const overrides = {};
     if (model !== undefined || effort !== undefined) overrides[providerId] = { model: model || '', effort: effort || '' };
-    const projText = projects.contextFor(session.folder);
+    const projText = [personal(cfg), projects.contextFor(session.folder)].filter(Boolean).join('\n\n');
     const extraSystem = [projText, agent ? roleText(agent) : ''].filter(Boolean).join('\n\n');
     const subMsgs = []; let turnExtra = ''; teamBoard = [];
     const mem = quiet(() => { const on = memory.enabled(cfg, session.folder) && fs.existsSync(session.folder); if (on) memory.backfill(session.folder, store); return on; }, false);

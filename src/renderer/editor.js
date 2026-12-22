@@ -133,13 +133,14 @@ const Editor = (() => {
     if (!ed || !active) return toast('Open a file first.');
     ed.executeEdits('codidor', [{ range: ed.getSelection(), text, forceMoveMarkers: true }]); ed.focus();
   }
+  function setPrefs(p) { ready(() => ed.updateOptions({ fontSize: p.codeSize, lineHeight: Math.round(p.codeSize * 1.55), wordWrap: p.wrap ? 'on' : 'off', minimap: { enabled: p.minimap, renderCharacters: false } })); }
   function setTheme(dark) { if (monaco) monaco.editor.setTheme(dark ? 'codidor-dark' : 'codidor-light'); }
   async function newUntitled() {
     if (!App.folder) return toast('Open a folder first.');
     Explorer.newItem(false);
   }
   return {
-    init, open, save, saveAll, close: () => close(), closeAll, externalChange, renamed, removed, selection, insertAtCursor, setTheme, newUntitled,
+    init, open, save, saveAll, close: () => close(), closeAll, externalChange, renamed, removed, selection, insertAtCursor, setTheme, setPrefs, newUntitled,
     activePath: () => active && active.path, isOpenActive: p => !!active && active.path.toLowerCase() === String(p).toLowerCase(),
     layout: () => { if (ed) ed.layout(); }, hasDirty: () => tabs.some(dirty), dirtyPaths: () => tabs.filter(dirty).map(t => t.path), closePath
   };

@@ -101,6 +101,14 @@ function contextMessages(session) {
   return { msgs, summary };
 }
 
+/** What the user set for every AI: own instructions and the language of the answers. */
+function personal(cfg) {
+  const own = String(cfg.instructions || '').trim(), lang = String(cfg.language || '').trim(), out = [];
+  if (own) out.push(`## Instructions from the user for every chat\n${own}`);
+  if (lang) out.push(`Write your answers to the user in this language: ${lang}. Keep code, file names and commands as they are.`);
+  return out.join('\n\n');
+}
+
 /** The stable part of the prompt. Its hash tells us whether an AI's saved session still matches. */
 function systemText(provider, opts) {
   let system = preamble({ folder: opts.folder, canAct: provider.type === 'cli' && !!opts.folder });
@@ -480,4 +488,4 @@ function runProvider(p, ctx, opts) {
   }
 }
 
-module.exports = { turnText, codexSandbox, runProvider, buildContext, buildDelta, systemText, contextMessages, usable, ProviderError };
+module.exports = { personal, turnText, codexSandbox, runProvider, buildContext, buildDelta, systemText, contextMessages, usable, ProviderError };

@@ -190,9 +190,15 @@ const Kit = (() => {
     Editor.setTheme(dark); Term.retheme(); C.win.overlay(dark);
   }
   function setTheme(t) { App.state.theme = t; C.state.set({ theme: t }); applyTheme(); }
+  // ---------- small preferences (Settings) ----------
+  const prefs = () => ({ chatSize: 'normal', sendKey: 'enter', codeSize: 13.5, wrap: false, minimap: true, ...(App.state.prefs || {}) });
+  function applyPrefs() { const p = prefs(); document.body.dataset.chatSize = p.chatSize; Editor.setPrefs(p); Term.setSize(p.codeSize - 1); Chat.syncKeys(); }
+  /** Does this key send the message? Enter, or Ctrl+Enter if the user wants that. */
+  const sends = e => e.key === 'Enter' && !e.shiftKey && !e.isComposing && (prefs().sendKey === 'enter' || e.ctrlKey || e.metaKey);
+  const shortcuts = () => cmds().filter(c => c.k);
   mq.addEventListener('change', applyTheme);
   if (C.platform === 'darwin') document.body.classList.add('mac');
 
-  return { popover, closePopover, openPalette: open, applyTheme, setTheme, run };
+  return { prefs, applyPrefs, sends, shortcuts, popover, closePopover, openPalette: open, applyTheme, setTheme, run };
 })();
 $('#welPalette') && ($('#welPalette').onclick = e => { e.preventDefault(); Kit.openPalette('>'); });

@@ -1,6 +1,6 @@
 'use strict';
 // Codidor desktop app: main process.
-const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Menu, nativeTheme } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, protocol, net, Menu, nativeTheme, Notification, powerSaveBlocker } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -49,7 +49,27 @@ function folderFromArgv(argv) {
   return null;
 }
 const send = (ch, payload) => { if (win && !win.isDestroyed()) win.webContents.send(ch, payload); };
+// While an AI works the PC can stay awake, and the user hears about the answer when another window is in front. Both can be changed in Settings.
+const working = new Set(); let awake = null, note = null;
+function watchWork(sessionId, ev) {
+  if (ev.type !== 'done') {
+    if (working.has(sessionId)) return;
+    working.add(sessionId);
+    if (awake === null && store.loadConfig().keepAwake) awake = powerSaveBlocker.start('prevent-app-suspension');
+    return;
+  }
+  working.delete(sessionId);
+  if (!working.size && awake !== null) { powerSaveBlocker.stop(awake); awake = null; }
+  const last = ev.session && ev.session.messages.at(-1);
+  if (!win || win.isDestroyed() || win.isFocused() || !last || last.role !== 'assistant' || last.stopped || store.loadConfig().notify === false) return;
+  win.flashFrame(true); win.once('focus', () => { if (win) win.flashFrame(false); });
+  if (!Notification.isSupported()) return;
+  note = new Notification({ title: last.error ? 'No AI could answer' : `${last.providerName || 'Your AI'} has finished`, body: ev.session.title || '' });
+  note.on('click', () => { if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
+  note.show();
+}
 const emitAiEvent = (sessionId, ev) => {
+  try { watchWork(sessionId, ev); } catch (e) { console.error('Notification:', e.message); }
   send('ai:event', { sessionId, ev });
   bridge.broadcast('ai:event', { sessionId, ev });
 };
@@ -219,8 +239,9 @@ ipcMain.handle('ai:saveConfig', (_e, body) => {
     if (p.type === 'cli' && !Array.isArray(p.args)) p.args = [];
   }
   const kept = {};
-  for (const k of ['proactiveHandoff', 'roundTable', 'reuseSessions', 'memory']) if (typeof body[k] === 'boolean') kept[k] = body[k];
+  for (const k of ['proactiveHandoff', 'roundTable', 'reuseSessions', 'memory', 'notify', 'keepAwake']) if (typeof body[k] === 'boolean') kept[k] = body[k];
   for (const [k, min, max] of [['handoffRemainingPercent', 1, 20], ['teamRounds', 1, 5]]) if (Number.isFinite(body[k])) kept[k] = Math.min(max, Math.max(min, body[k]));
+  for (const [k, max] of [['language', 40], ['instructions', 4000]]) if (typeof body[k] === 'string') kept[k] = body[k].trim().slice(0, max);
   if (['compact', 'full'].includes(body.handoffContext)) kept.handoffContext = body.handoffContext;
   const cfg = Object.assign({}, old, kept, {
     autoSwitch: !!body.autoSwitch,

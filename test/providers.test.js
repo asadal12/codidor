@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const store = require('../src/core/store');
 const a = require('../src/core/attachments');
-const { buildContext, buildDelta, runProvider } = require('../src/core/providers');
+const { buildContext, buildDelta, personal, runProvider } = require('../src/core/providers');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'codidor-wire-')); store.init(root);
 const s = store.createSession(null, 'fixture');
 const [photo] = a.add(s.id, [{ name: 'screenshot.png', bytes: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uUAAAAASUVORK5CYII=', 'base64') }]);
@@ -61,4 +61,9 @@ test('an ambiguous utilization number cannot emit a quota trigger', async () => 
 for (const kind of ['plain', 'structured']) test(`${kind} actual usage-limit errors still trigger failover`, async () => {
   const p = { id: 'fixture', name: kind, type: 'cli', command: process.execPath, args: [path.join(__dirname, 'cli-fixture.js'), kind === 'plain' ? '--plain-limit' : '--limit-error', '{mode}', '{instruction}'], promptMode: 'stdin', stream: kind === 'plain' ? undefined : 'claude' };
   await assert.rejects(runProvider(p, buildContext(s, p, {}), { signal: new AbortController().signal, mode: 'ask', cwd: root, scratchDir: path.join(root, kind) }), e => e.kind === 'limit');
+});
+
+test('instructions and language from the settings reach the AI, and nothing is added when they are empty', () => {
+  assert.equal(personal({}), ''); assert.equal(personal({ language: '', instructions: '  ' }), '');
+  const t = personal({ language: 'Deutsch', instructions: 'Keep it short.' }); assert.match(t, /Keep it short\./); assert.match(t, /language: Deutsch/);
 });

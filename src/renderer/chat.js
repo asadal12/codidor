@@ -164,7 +164,7 @@ const Chat = (() => {
     hideSlash();
     if (c.builtin) { $('#input').value = ''; autosize(); BUILTIN.find(b => b.name === c.name).run(); return; }
     $('#input').value = '/' + (c.alias || c.name) + ' '; autosize(); $('#input').focus();
-    if (!c.argumentHint) status(`Press Enter to send /${c.alias || c.name}, or add details after it.`);
+    if (!c.argumentHint) status(`Press ${sendKey()} to send /${c.alias || c.name}, or add details after it.`);
   }
   $('#input').addEventListener('keydown', e => {
     if ($('#slashMenu').classList.contains('hidden') || !slashItems.length) return;
@@ -775,7 +775,7 @@ const Chat = (() => {
   function syncSendBtn() {
     const has = !!$('#input').value.trim() || pendingFiles().length > 0;
     $('#send').classList.toggle('hidden', busy && !has);
-    $('#send').title = busy ? 'Stop the AI (its work is kept) and send this instead' : 'Send (Enter)';
+    $('#send').title = busy ? 'Stop the AI (its work is kept) and send this instead' : `Send (${sendKey()})`;
     $('#send').classList.toggle('steer', busy && has);
   }
   async function send(retry = false) {
@@ -834,7 +834,7 @@ const Chat = (() => {
   }
   function hint() {
     const a = App.agents.find(x => x.id === $('#agent').value);
-    $('#input').placeholder = busy ? 'Type to correct it. Enter stops it (its work is kept) and sends this instead.' : a ? `What should ${a.name} do now?` : 'Ask anything, or describe a change';
+    $('#input').placeholder = busy ? `Type to correct it. ${sendKey()} stops it (its work is kept) and sends this instead.` : a ? `What should ${a.name} do now?` : 'Ask anything, or describe a change';
   }
   function setBusy(b) { busy = b; if (b) running = { pid: $('#provider').value, model: $('#model').value }; else running = null; syncHandoff(); syncSendBtn(); hint(); $('#stop').classList.toggle('hidden', !b);  document.body.classList.toggle('ai-busy', b); }
   async function compact() {
@@ -865,7 +865,8 @@ const Chat = (() => {
     if (b.dataset.act === 'insert') Editor.insertAtCursor(code);
   });
   $('#input').addEventListener('input', () => { autosize(); syncSendBtn(); });
-  $('#input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+  $('#input').addEventListener('keydown', e => { if (Kit.sends(e)) { e.preventDefault(); send(); } });
+  const sendKey = () => Kit.prefs().sendKey === 'ctrl' ? 'Ctrl+Enter' : 'Enter';
   $('#input').addEventListener('focus', updateAttach);
   $('#send').onclick = () => send();
   $('#stop').onclick = () => session && C.ai.cancel(session.id);
@@ -888,5 +889,5 @@ const Chat = (() => {
   $('#chatTitle').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
   setInterval(() => { if (Object.keys(App.cooldowns).length && !busy) renderProviders(); }, 60000);
 
-  return { reviewLast, reloadCommands, find: (t) => Find.open(t), colorize, renderChips, aiPopover, render, renderProviders, renderList, openForFolder, newChat, mention, focusWithSelection, updateAttach, updateStatusAI, reloadAgents, useAgent, clearModels: () => { App.models = {}; } };
+  return { syncKeys: () => { syncSendBtn(); hint(); }, reviewLast, reloadCommands, find: (t) => Find.open(t), colorize, renderChips, aiPopover, render, renderProviders, renderList, openForFolder, newChat, mention, focusWithSelection, updateAttach, updateStatusAI, reloadAgents, useAgent, clearModels: () => { App.models = {}; } };
 })();

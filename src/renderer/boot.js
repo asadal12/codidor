@@ -2,10 +2,10 @@
 /* Start-up: load settings, editor, last folder. */
 (async function boot() {
   App.state = Object.assign({ recent: [], lastChat: {}, layout: {} }, await C.state.get());
-  Kit.applyTheme();
+  Kit.applyTheme(); Kit.applyPrefs();
   restoreLayout();
   const st = await C.ai.state();
-  App.config = st.config; App.cooldowns = st.cooldowns;
+  App.config = st.config; App.cooldowns = st.cooldowns; App.version = st.version;
   App.accInfo = await C.acc.info();
   Chat.renderProviders(); Chat.updateStatusAI();
   Explorer.render(); Welcome.render(); Accounts.renderAll();
@@ -15,7 +15,7 @@
 
   // Monaco editor (AMD build shipped with the app).
   window.require.config({ paths: { vs: '../../node_modules/monaco-editor/min/vs' } });
-  window.require(['vs/editor/editor.main'], () => { Editor.init(window.monaco); Kit.applyTheme(); Chat.colorize($('#messages')); }, err => toast('Editor failed to load: ' + err));
+  window.require(['vs/editor/editor.main'], () => { Editor.init(window.monaco); Kit.applyTheme(); Kit.applyPrefs(); Chat.colorize($('#messages')); }, err => toast('Editor failed to load: ' + err));
 
   C.onMenu(cmd => ({
     openFolder: () => Explorer.openFolder(), newFile: () => Editor.newUntitled(), save: () => Editor.save(), saveAll: () => Editor.saveAll(),

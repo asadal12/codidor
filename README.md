@@ -46,6 +46,8 @@ Switching is kept cheap too, based on [published research](research/handoff-stud
 
 **Project memory.** When you decide something in a chat, the AI that is answering writes one short line about it, and Codidor keeps it for the project. A new chat knows it, whichever AI you use, so you don't have to keep one endless chat or say things twice. Earlier chats can also be searched by the AIs. No extra AI runs for this. In a [test with Claude and ChatGPT](research/memory-study/README.md#results), a new chat with memory needed about 30% fewer tokens until the result was right than one without, and about 15% fewer than continuing the old chat. You can see, change and delete everything under **File → What your AIs remember**, and turn it off there or in Settings. Everything stays on your PC, but each AI you use gets the notes. Keys and passwords are left out as far as Codidor recognizes them.
 
+**Settings.** Everything is in clear sections with a search, and each change is saved right away. You can choose the language of the answers, write instructions that every AI follows, pick a model for each AI, get a notification when an answer is ready, and keep the PC awake while an AI works.
+
 **Round table.** When a long chat is summarized, one AI writes the summary and up to two others check it once. Each says why it agrees or what it would change, and the writer accepts or rejects every change with a reason. You see this live in the chat, can press **Skip**, and can open the result later. This makes a summary more careful, not cheaper: it adds roughly 7,000 tokens of text per summary, plus what each AI needs to start. You can turn it off in the **+** menu or in Settings.
 
 ## What's in it
@@ -105,7 +107,7 @@ There is also a light theme.
 - Windows has been tested the most. The Mac build is made automatically on GitHub and is untested on real hardware. The Linux build is made there too and is new.
 - When an AI takes over, it gets the conversation as text. It doesn't see the other AI's hidden reasoning, only what was actually said.
 - An AI tool that's out of date can cause strange model errors. Codidor shows an **Update** button when it notices this.
-- If you don't have a subscription, you can add API keys (Anthropic, OpenAI, Gemini, OpenRouter) or a local Ollama model in Settings.
+- If you don't have a subscription, you can add API keys (Anthropic, OpenAI, Gemini, OpenRouter) or a local Ollama model under **Settings → Your AIs**.
 
 ## Building it yourself
 

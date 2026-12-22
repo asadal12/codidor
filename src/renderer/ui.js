@@ -64,7 +64,7 @@ function openModal(build, { wide, keep } = {}) {
   build(sheet);
   $('#modal').classList.remove('hidden');
 }
-function closeModal() { $('#modal').classList.add('hidden'); $('#sheet').innerHTML = ''; }
+function closeModal() { const a = document.activeElement; if (a && $('#sheet .set') && $('#sheet').contains(a)) a.blur(); /* saves what was just typed */ $('#modal').classList.add('hidden'); $('#sheet').innerHTML = ''; }
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal' && !$('#sheet').classList.contains('keep')) closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { hideMenu(); if (!$('#modal').classList.contains('hidden') && !$('#sheet').classList.contains('wide') && !$('#sheet').classList.contains('keep')) closeModal(); } });
 

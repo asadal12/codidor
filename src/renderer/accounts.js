@@ -39,7 +39,7 @@ const Accounts = (() => {
   }
   function renderAll() {
     const list = $('#accList'); if (list) { list.innerHTML = ''; for (const id of Object.keys(App.accInfo)) list.append(card(id, false)); }
-    Welcome.render();
+    Welcome.render(); Settings.refresh();
     const need = Object.keys(App.accInfo).some(id => { const s = App.accStatus[id]; return !s || !s.installed || !s.signedIn; });
     const any = Object.values(App.accStatus).some(s => s && s.installed && s.signedIn);
     $('#accBadge').classList.toggle('hidden', any || !need);
@@ -150,7 +150,7 @@ const Accounts = (() => {
     toast(r.ok ? `${prov.name} works ✓ (${(r.ms / 1000).toFixed(1)}s)` : `${prov.name}: ${r.error}`, 8000);
   }
   $('#btnAccRefresh').onclick = refresh;
-  $('#accToSettings').onclick = e => { e.preventDefault(); Settings.open(); };
+  $('#accToSettings').onclick = e => { e.preventDefault(); Settings.open('ais'); };
   return { refresh, renderAll, card, connect, connectInTerminal, update };
 })();
 
@@ -160,7 +160,7 @@ const Welcome = {
     const acc = $('#welAccounts'); if (!acc || !App.config) return;
     acc.innerHTML = '';
     for (const id of Object.keys(App.accInfo)) acc.append(Accounts.card(id, true));
-    acc.append(el('a', { href: '#', class: 'small', onclick: e => { e.preventDefault(); Settings.open(); } }, '+ API keys, local models…'));
+    acc.append(el('a', { href: '#', class: 'small', onclick: e => { e.preventDefault(); Settings.open('ais'); } }, '+ API keys, local models…'));
     const rec = $('#recentList'); rec.innerHTML = '';
     const list = (App.state.recent || []).slice(0, 8);
     if (!list.length) rec.textContent = 'Nothing yet';

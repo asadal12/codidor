@@ -28,6 +28,8 @@ const Term = (() => {
         el('b', { title: 'Close', onclick: e => { e.stopPropagation(); close(id); } }, '×')));
     }
   }
+  let size = 12.5;
+  function setSize(n) { if (n === size) return; size = n; for (const t of terms.values()) t.term.options.fontSize = n; fit(); }
   function select(id) {
     active = id;
     for (const [tid, t] of terms) t.node.classList.toggle('hidden', tid !== id);
@@ -38,7 +40,7 @@ const Term = (() => {
     showPanel(true);
     const id = 't' + (++seq);
     const node = el('div', { class: 'term' }); $('#termHost').append(node);
-    const term = new window.Terminal({ fontFamily: '"JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace', fontSize: 12.5, lineHeight: 1.25, cursorBlink: true, theme: theme(), scrollback: 5000, allowProposedApi: true });
+    const term = new window.Terminal({ fontFamily: '"JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace', fontSize: size, lineHeight: 1.25, cursorBlink: true, theme: theme(), scrollback: 5000, allowProposedApi: true });
     const fit = new window.FitAddon.FitAddon(); term.loadAddon(fit);
     term.open(node);
     const rec = { term, fit, node, title: title || 'terminal', alive: true, onExit };
@@ -85,5 +87,5 @@ const Term = (() => {
   $('#btnNewTerm').onclick = () => create();
   $('#btnKillTerm').onclick = () => active && close(active);
   $('#btnTogglePanel').onclick = () => showPanel(false);
-  return { create, runTask, close, fit, toggle, showPanel, retheme };
+  return { setSize, create, runTask, close, fit, toggle, showPanel, retheme };
 })();
