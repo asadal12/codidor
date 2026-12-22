@@ -76,7 +76,8 @@ function save(input, folder) {
   let slug = old && old.scope === scope ? old.slug : slugify(input.name);
   if (!old || old.scope !== scope) { let n = 2; const base = slug; while (fs.existsSync(path.join(dir, `${slug}.md`))) slug = `${base}-${n++}`; }
   const a = {}; for (const k of [...FIELDS, 'instructions']) a[k] = input[k];
-  a.name = String(a.name).trim();
+  a.name = String(a.name).trim(); a.color = a.color || pickColor(a.name);
+  a.description = String(a.description || '').trim() || firstSentence(a.instructions);
   fs.writeFileSync(path.join(dir, `${slug}.md`), serialize(a), 'utf8');
   if (old && (old.scope !== scope || old.slug !== slug)) remove(old.id, folder);
   const saved = get(`${scope}:${slug}`, folder);
@@ -92,19 +93,19 @@ function remove(id, folder) {
 }
 
 const TEMPLATES = [
-  { name: 'Code Reviewer', color: '#e11d48', mode: 'ask', effort: 'high', description: 'Reviews code for bugs, security problems, performance and readability.',
+  { name: 'Code Reviewer', short: 'Checks code for mistakes', color: '#e11d48', mode: 'ask', effort: 'high', description: 'Reviews code for bugs, security problems, performance and readability.',
     instructions: 'You are a senior code reviewer. Review the relevant code (or the latest changes) carefully.\n\nReport, ordered by severity:\n1. Bugs and incorrect behavior (with the exact file and line)\n2. Security issues\n3. Performance problems\n4. Readability and maintainability\n\nFor each finding give a short explanation and a concrete fix. Do not rewrite code that is fine. If everything looks good, say so briefly.' },
-  { name: 'Test Writer', color: '#16a34a', mode: 'edit', description: 'Writes and updates automated tests that match the project\'s existing test style.',
+  { name: 'Test Writer', short: 'Writes tests for your code', color: '#16a34a', mode: 'edit', description: 'Writes and updates automated tests that match the project\'s existing test style.',
     instructions: 'You write automated tests. First find the project\'s test framework and conventions and follow them exactly. Cover the main behavior, edge cases and error paths. Keep tests small, readable and independent. Put tests where the project keeps its tests. Afterwards, list the tests you added and how to run them.' },
-  { name: 'Debugger', color: '#f59e0b', mode: 'edit', effort: 'high', description: 'Finds the root cause of a bug and fixes it with the smallest safe change.',
+  { name: 'Debugger', short: 'Finds and fixes a bug', color: '#f59e0b', mode: 'edit', effort: 'high', description: 'Finds the root cause of a bug and fixes it with the smallest safe change.',
     instructions: 'You are a debugging specialist. Reproduce the problem mentally from the code and any error messages, form hypotheses, and confirm the root cause before changing anything. Fix the cause, not the symptom, with the smallest safe change. Explain the cause in one or two sentences and list exactly what you changed.' },
-  { name: 'Planner', color: '#7c3aed', mode: 'ask', effort: 'high', description: 'Turns a feature request into a clear, step-by-step implementation plan before any code is written.',
+  { name: 'Planner', short: 'Makes a plan before you build', color: '#7c3aed', mode: 'ask', effort: 'high', description: 'Turns a feature request into a clear, step-by-step implementation plan before any code is written.',
     instructions: 'You are a software architect. Do not write the implementation. Study the existing code, then produce a plan: goal, the files to change or create, the steps in order, data structures and interfaces, risks and open questions. Keep it concrete enough that another developer (or AI) can implement it step by step.' },
-  { name: 'Docs Writer', color: '#0ea5e9', mode: 'edit', description: 'Writes clear README sections, code comments and usage docs.',
+  { name: 'Docs Writer', short: 'Writes a README and help texts', color: '#0ea5e9', mode: 'edit', description: 'Writes clear README sections, code comments and usage docs.',
     instructions: 'You write documentation for developers. Be accurate to the actual code, concise and example-driven. Prefer short sections, runnable examples and plain language. Do not invent features that do not exist.' },
-  { name: 'Security Auditor', color: '#dc2626', mode: 'ask', effort: 'high', description: 'Looks for vulnerabilities: injection, auth flaws, secrets, unsafe dependencies.',
+  { name: 'Security Auditor', short: 'Looks for security holes', color: '#dc2626', mode: 'ask', effort: 'high', description: 'Looks for vulnerabilities: injection, auth flaws, secrets, unsafe dependencies.',
     instructions: 'You are an application security auditor. Look for injection (SQL, command, path), broken authentication or authorization, exposed secrets, unsafe deserialization, XSS/CSRF, insecure defaults and risky dependencies. For each finding give severity, location, how it could be exploited and the fix. Do not report purely theoretical issues without a realistic path.' },
-  { name: 'Refactorer', color: '#64748b', mode: 'edit', description: 'Improves structure and readability without changing behavior.',
+  { name: 'Refactorer', short: 'Tidies up code, same behavior', color: '#64748b', mode: 'edit', description: 'Improves structure and readability without changing behavior.',
     instructions: 'You refactor code without changing its behavior. Make small, safe steps: better names, smaller functions, less duplication, clearer structure. Keep the public interface unless asked. Summarize what you changed and why it is safe.' }
 ];
 
@@ -256,4 +257,35 @@ function parseDesign(text) {
   }));
 }
 
-module.exports = { setExternal, splitTeam, init, list, get, save, remove, parse, TEMPLATES, fromMarkdown, importMarkdown, detectClaude, importClaude, designPrompt, parseDesign, globalDir: () => GLOBAL_DIR };
+// ---------- one sentence becomes an agent ----------
+const firstSentence = t => { const s = String(t || '').replace(/^\s*#+.*$/gm, '').replace(/[*_`]/g, '').replace(/\s+/g, ' ').trim(); return ((s.match(/^.{5,140}?[.!?](?=\s|$)/) || [])[0] || s.slice(0, 140)).trim(); };
+/** Without an AI: the user's own words are the instructions. */
+function fromWish(wish) {
+  wish = String(wish || '').trim();
+  const words = wish.replace(/\s+/g, ' ').replace(/^(please\s+)?((i\s+(want|need|would like)|make|create|give me)\s+)?((an?|the)\s+)?((ai\s+)?agent\s+)?((that|who|which|to|for)\s+)?/i, '').split(/[.,;:!?\n]/)[0].split(' ').filter(Boolean).slice(0, 4).join(' ').slice(0, 40);
+  const name = words ? words[0].toUpperCase() + words.slice(1) : 'My agent';
+  return { name, description: firstSentence(wish), instructions: wish, ai: '', model: '', effort: '', mode: '', color: pickColor(name) };
+}
+const draftPrompt = wish => `A user wants an AI agent for a coding app: an AI with one fixed job. Turn the wish into that agent. Do not do the job itself, do not read files and do not use tools.
+
+<wish>
+${String(wish).slice(0, 8000)}
+</wish>
+
+Return ONLY a JSON array with exactly one item, no other text:
+[{"name": "two or three plain words", "description": "one short sentence: what it does for the user",
+ "instructions": "how the agent should work: what to do, what to avoid, how to show the result. At most 150 words",
+ "mode": "ask" (only answers) | "edit" (changes files) | "full" (also runs commands)}]
+
+Keep everything the user asked for and do not invent extra rules. Choose the lowest "mode" that is enough. Use simple words, in the language of the wish.`;
+/** ask(prompt) resolves with { text, provider }. Never fails: if the AI can't help, the user's own words are used. */
+async function draft(wish, ask) {
+  const own = fromWish(wish); if (!own.instructions) throw new Error('Write what the agent should do.');
+  if (!ask) return { agent: own };
+  try {
+    const r = await ask(draftPrompt(wish)), a = parseDesign(r.text)[0]; if (!a) throw new Error('No agent in the answer.');
+    return { agent: { ...own, name: a.name, description: a.description || own.description, instructions: a.instructions.trim() || own.instructions, mode: a.mode, color: a.color }, by: r.provider };
+  } catch (e) { return { agent: own, error: String(e && e.message || e) }; }
+}
+
+module.exports = { fromWish, draft, setExternal, splitTeam, init, list, get, save, remove, parse, TEMPLATES, fromMarkdown, importMarkdown, detectClaude, importClaude, designPrompt, parseDesign, globalDir: () => GLOBAL_DIR };

@@ -1,6 +1,6 @@
 {
   "name": "codidor",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "One editor, every AI: Claude, ChatGPT and Gemini in one shared conversation.",
   "main": "src/main.js",
   "scripts": {

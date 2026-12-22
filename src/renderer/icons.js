@@ -29,6 +29,7 @@
     stop: '<rect x="7" y="7" width="10" height="10" rx="1.5"/>',
     wand: '<path d="M4 20L15 9"/><path d="M14 4l1 2.2L17.2 7 15 8l-1 2.2L13 8l-2.2-1L13 6z"/><path d="M19 12l.6 1.4L21 14l-1.4.6L19 16l-.6-1.4L17 14l1.4-.6z"/>',
     import: '<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/>',
+    more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
     table: '<circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="3.7" r="1.6"/><circle cx="4.8" cy="16.4" r="1.6"/><circle cx="19.2" cy="16.4" r="1.6"/>',
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
     team: '<circle cx="8" cy="9" r="3"/><circle cx="16" cy="9" r="3"/><path d="M2.5 20a5.5 5.5 0 0 1 11 0M10.5 20a5.5 5.5 0 0 1 11 0"/>',

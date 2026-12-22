@@ -452,7 +452,7 @@ const Chat = (() => {
     const tb = $('#btnTeam'); tb.innerHTML = '';
     tb.append(el('span', { html: icon('team') }), el('span', { class: 'label' }, `Team of ${team.size}`));
     tb.classList.toggle('on', team.size > 0); tb.classList.toggle('hidden', !team.size); syncHandoff();
-    updateStatusAI();
+    hint(); updateStatusAI(); if (typeof Agents !== 'undefined') Agents.mark();
   }
   const MODES = [
     { id: 'ask', name: 'Ask', icon: 'info', d: 'Answers only. Changes nothing.' },
@@ -473,7 +473,7 @@ const Chat = (() => {
     Kit.popover($('#btnPlus'), pop => {
       const ctx = $('#handoffContext'), setCtx = v => { ctx.value = v; ctx.dispatchEvent(new Event('change')); setTimeout(plusPopover, 0); };
       pop.append(popItem('import', 'Add photos or files', 'You can also drop them here or paste a photo', false, () => attachFiles()),
-        popItem('person', 'Use an agent', 'A role with its own instructions', false, () => setTimeout(agentPopover, 0)),
+        popItem('person', 'Use an agent', 'An AI with one job, like checking your code', false, () => App.agents.length ? setTimeout(agentPopover, 0) : Agents.create()),
         popItem('team', 'Work as a team', 'Several agents in parallel, one combines their work', false, () => { $('#teamBar').classList.remove('hidden'); renderTeam(); }),
         popItem('command', 'Commands and skills', 'Or type / in the message box', false, () => { const i = $('#input'); if (!i.value) i.value = '/'; i.focus(); i.dispatchEvent(new Event('input')); }),
         el('div', { class: 'pop-sep' }), el('div', { class: 'pop-sec' }, 'When another AI takes over, it gets'),
@@ -522,7 +522,7 @@ const Chat = (() => {
       if (App.agents.length) pop.append(el('div', { class: 'pop-sep' }));
       for (const a of App.agents) pop.append(el('div', { class: 'pop-item' + (a.id === cur ? ' sel' : ''), onclick: () => { setSel('#agent', a.id); Kit.closePopover(); } },
         el('span', { class: 'dot', style: `background:${a.color || '#888'}` }), el('span', { class: 'grow' }, el('span', { class: 't' }, a.name), el('span', { class: 'd' }, a.description || '')), a.id === cur ? el('span', { class: 'ck', html: icon('check') }) : null));
-      pop.append(el('div', { class: 'pop-sep' }), el('div', { class: 'pop-item', onclick: () => { Kit.closePopover(); document.body.classList.remove('side-hidden'); setView('agents'); } }, el('span', { html: icon('agents') }), el('span', { class: 'grow' }, 'Manage agents')));
+      pop.append(el('div', { class: 'pop-sep' }), popItem('plus', 'New agent', '', false, () => Agents.create()), popItem('agents', 'All agents', '', false, () => { document.body.classList.remove('side-hidden'); setView('agents'); }));
     }, { place: 'top' });
   }
   function setSel(sel, v) { const s = $(sel); if (![...s.options].some(o => o.value === v) && s.tagName === 'SELECT') s.append(el('option', { value: v }, v)); s.value = v; s.dispatchEvent(new Event('change')); }
@@ -669,15 +669,14 @@ const Chat = (() => {
       if (a.ai && App.prov(a.ai) && App.prov(a.ai).enabled) { $('#provider').value = a.ai; $('#provider').style.borderColor = colorOf(a.ai); updateModeAvailability(); }
       await loadModels($('#provider').value, false, { model: a.model || undefined, effort: a.effort || undefined });
       if (a.mode && !$('#mode').disabled) { $('#mode').value = a.mode; $('#mode').dataset.touched = '1'; }
-      updateStatusAI();
-    } finally { applyingAgent = false; }
+    } finally { applyingAgent = false; renderChips(); }
   }
   function renderTeam() {
     const bar = $('#teamBar'); bar.innerHTML = '';
     renderChips();
     if (bar.classList.contains('hidden')) return;
     bar.append(el('button', { class: 'tbtn tb-close', title: 'Close', 'aria-label': 'Close', html: icon('x'), onclick: () => bar.classList.add('hidden') }));
-    if (!App.agents.length) { bar.append(el('span', { class: 'muted' }, 'No agents yet. '), el('a', { href: '#', onclick: e => { e.preventDefault(); Agents.openEditor(); } }, 'Create one')); return; }
+    if (!App.agents.length) { bar.append(el('span', { class: 'muted' }, 'No agents yet. '), el('a', { href: '#', onclick: e => { e.preventDefault(); Agents.create(); } }, 'Make one')); return; }
     bar.append(el('span', { class: 'muted small' }, 'Who should work on it? They only read, and the lead combines their results.'));
     for (const a of App.agents) {
       const prov = a.ai && App.prov(a.ai);
@@ -833,7 +832,11 @@ const Chat = (() => {
     b.classList.toggle('hidden', !other); if (!other) return;
     b.innerHTML = ''; b.append(el('span', { html: icon('switch') }), el('span', {}, p.id === running.pid ? `Continue with the new model now` : `Switch to ${p.name} now`), el('small', {}, `${from ? from.name : 'The AI'}'s work is kept`));
   }
-  function setBusy(b) { busy = b; if (b) running = { pid: $('#provider').value, model: $('#model').value }; else running = null; syncHandoff(); syncSendBtn(); $('#input').placeholder = b ? 'Type to correct it. Enter stops it (its work is kept) and sends this instead.' : 'Ask anything, or describe a change'; $('#stop').classList.toggle('hidden', !b);  document.body.classList.toggle('ai-busy', b); }
+  function hint() {
+    const a = App.agents.find(x => x.id === $('#agent').value);
+    $('#input').placeholder = busy ? 'Type to correct it. Enter stops it (its work is kept) and sends this instead.' : a ? `What should ${a.name} do now?` : 'Ask anything, or describe a change';
+  }
+  function setBusy(b) { busy = b; if (b) running = { pid: $('#provider').value, model: $('#model').value }; else running = null; syncHandoff(); syncSendBtn(); hint(); $('#stop').classList.toggle('hidden', !b);  document.body.classList.toggle('ai-busy', b); }
   async function compact() {
     if (!session || busy) return;
     if (!confirm('Shorten this chat? The selected AI writes a summary, and the AIs get that instead of the older messages. You can still read everything here.')) return;
@@ -849,7 +852,7 @@ const Chat = (() => {
   function useAgent(id, asTeamMember) {
     toggleChat(true);
     if (asTeamMember) { team.add(id); $('#teamBar').classList.remove('hidden'); renderTeam(); }
-    else { $('#agent').value = id; applyAgent(id); }
+    else { $('#agent').value = id; if (id) applyAgent(id); renderChips(); }
     $('#input').focus();
   }
   function focusWithSelection() { updateAttach(); $('#input').focus(); }

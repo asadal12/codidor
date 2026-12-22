@@ -58,14 +58,15 @@ function hideMenu() { $('#ctxMenu').classList.add('hidden'); }
 document.addEventListener('mousedown', e => { if (!e.target.closest('#ctxMenu')) hideMenu(); });
 
 // ---------- modal ----------
-function openModal(build, { wide } = {}) {
-  const sheet = $('#sheet'); sheet.innerHTML = ''; sheet.classList.toggle('wide', !!wide);
+/** keep: a click outside or Esc doesn't close it, so typed text isn't lost. */
+function openModal(build, { wide, keep } = {}) {
+  const sheet = $('#sheet'); sheet.innerHTML = ''; sheet.classList.toggle('wide', !!wide); sheet.classList.toggle('keep', !!keep);
   build(sheet);
   $('#modal').classList.remove('hidden');
 }
 function closeModal() { $('#modal').classList.add('hidden'); $('#sheet').innerHTML = ''; }
-$('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') closeModal(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { hideMenu(); if (!$('#modal').classList.contains('hidden') && !$('#sheet').classList.contains('wide')) closeModal(); } });
+$('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal' && !$('#sheet').classList.contains('keep')) closeModal(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { hideMenu(); if (!$('#modal').classList.contains('hidden') && !$('#sheet').classList.contains('wide') && !$('#sheet').classList.contains('keep')) closeModal(); } });
 
 /** Text input dialog (window.prompt does not exist in Electron). */
 function askText(title, value = '', okLabel = 'OK') {

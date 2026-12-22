@@ -68,7 +68,7 @@ You can see every file it reads or edits and every command it runs while it work
 
 **Projects.** A project is a folder plus a few instructions and files that every AI gets with every message, like "we use pnpm, tests are in Vitest". It works like a CLAUDE.md that ChatGPT and Gemini also read.
 
-**Agents.** Save roles like Code Reviewer or Test Writer, each with its own instructions, AI and model. You can also pick a few of them as a team: they work at the same time on different AIs, then read each other's notes and can answer, correct or ask each other something (with @Name) for a few rounds. When nobody has anything to add, the lead puts it all together. Agents are plain `.md` files in `.codidor/agents/`, so you can commit them with your code. You can import existing Claude Code agents or any Markdown file.
+**Agents.** An agent is an AI with one job, like checking your code. Click **New agent** and say in one sentence what it should do: your AI writes the rest, and you can check it before saving. Or take a ready one, like Code Reviewer or Test Writer, with one click. Click an agent in the list to use it. You can also let a few of them work as a team: they work at the same time on different AIs, then read each other's notes and can answer, correct or ask each other something (with @Name) for a few rounds. When nobody has anything to add, the lead puts it all together. New agents work in all projects. Under **More settings** you can keep one in a single project instead: it is then a plain `.md` file in `.codidor/agents/`, so you can commit it with your code. You can import existing Claude Code agents or any Markdown file.
 
 ![Agents and a team of two](docs/screenshots/agents.png)
 

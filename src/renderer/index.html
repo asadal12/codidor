@@ -88,15 +88,12 @@
     </section>
     <section id="view-agents" class="view hidden">
       <header class="vhead"><span>Agents</span><div class="spacer"></div>
-        <button class="tbtn" id="btnAgentFromDoc" title="Create agents from a document"><span data-icon="wand"></span></button>
-        <button class="tbtn" id="btnAgentImport" title="Import .md files as agents"><span data-icon="import"></span></button>
-        <button class="tbtn" id="btnNewAgent" title="New agent"><span data-icon="plus"></span></button></header>
+        <button class="tbtn" id="btnAgentMore" title="More ways to add agents" aria-label="More ways to add agents"><span data-icon="more"></span></button></header>
       <input type="file" id="agentFileInput" accept=".md,.markdown,.txt" multiple class="hidden">
       <div id="claudeDetect" class="detect hidden"></div>
-      <p class="muted pad side-intro">A role with its own instructions, AI, model and permission. Use one in the chat, or pick several as a team: they work in parallel and the lead combines their work.</p>
+      <p class="muted pad side-intro">An agent is an AI with one job, like checking your code. Click one to use it.</p>
+      <div class="ag-new"><button class="primary" id="btnNewAgent"><span data-icon="plus"></span> New agent</button></div>
       <div id="agentList"></div>
-      <div id="agentDrop" class="dropzone">Drop .md files here to turn them into agents</div>
-      <div class="pad"><select id="agentTemplate" class="full"><option value="">Add from a template…</option></select></div>
     </section>
     <section id="view-plugins" class="view hidden">
       <header class="vhead"><span>Plugins &amp; MCP</span><div class="spacer"></div><button class="tbtn" id="btnPlgRefresh" title="Refresh"><span data-icon="refresh"></span></button></header>

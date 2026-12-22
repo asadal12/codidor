@@ -323,6 +323,7 @@ ipcMain.handle('agents:templates', () => agents.TEMPLATES);
 ipcMain.handle('agents:import', (_e, files, scope, folder) => files.flatMap(f => agents.importMarkdown(f.text, f.name, scope, folder || null)));
 ipcMain.handle('agents:detectClaude', (_e, folder) => agents.detectClaude(folder || null));
 ipcMain.handle('agents:importClaude', (_e, files, folder) => agents.importClaude(files, folder || null));
+ipcMain.handle('agents:draft', (_e, { text, providerId, model }) => agents.draft(text, providerId ? p => engine.oneShot(providerId, p, { model }) : null));
 ipcMain.handle('agents:design', async (_e, { text, name, providerId, model, effort, folder, useAI }) => {
   const parsed = !useAI && agents.splitTeam(text);
   if (parsed && parsed.length) return { agents: parsed, by: 'Codidor (read directly from your file, no AI used)', parsed: true };

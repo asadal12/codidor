@@ -33,7 +33,7 @@ contextBridge.exposeInMainWorld('codi', {
   acc: { info: inv('acc:info'), status: inv('acc:status'), statusOne: inv('acc:statusOne'), steps: inv('acc:steps'),
     connect: inv('acc:connect'), update: inv('acc:update'), cancel: inv('acc:cancel'), input: (id, t) => ipcRenderer.send('acc:input', id, t), onEvent: on('acc:event') },
   agents: { list: inv('agents:list'), save: inv('agents:save'), remove: inv('agents:remove'), templates: inv('agents:templates'),
-    importFiles: inv('agents:import'), detectClaude: inv('agents:detectClaude'), importClaude: inv('agents:importClaude'), design: inv('agents:design'), onChanged: on('agents:changed') },
+    importFiles: inv('agents:import'), detectClaude: inv('agents:detectClaude'), importClaude: inv('agents:importClaude'), design: inv('agents:design'), draft: inv('agents:draft'), onChanged: on('agents:changed') },
   usage: { get: inv('usage:get') },
   projects: { list: inv('projects:list'), save: inv('projects:save'), remove: inv('projects:remove'), touch: inv('projects:touch'), createFolder: inv('projects:createFolder'), context: inv('projects:context') },
   openFilesDialog: inv('dialog:openFiles'),

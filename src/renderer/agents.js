@@ -4,74 +4,111 @@ const Agents = (() => {
   let templates = [];
   const clean = e => String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 
+  // ---------- the list ----------
   function render() {
     const box = $('#agentList'); if (!box) return;
     box.innerHTML = '';
-    if (!App.agents.length) box.append(el('p', { class: 'muted pad' }, 'No agents yet. Create one with ＋ or start from a template below.'));
-    let lastScope = null;
+    if (!App.agents.length) box.append(el('p', { class: 'muted ag-none' }, 'You have no agents yet. Click New agent and say what it should do.'));
+    const group = a => a.scope === 'project' ? `Only in ${App.folder ? App.base(App.folder) : 'this project'}` : a.scope === 'plugin' ? `From the plugin ${a.plugin}` : 'My agents';
+    const several = new Set(App.agents.map(group)).size > 1; let last = null;
     for (const a of App.agents) {
-      const grp = a.scope === 'plugin' ? 'plugin:' + a.plugin : a.scope;
-      if (grp !== lastScope) { box.append(el('div', { class: 'agroup' }, a.scope === 'project' ? `THIS PROJECT${App.folder ? ' · ' + App.base(App.folder) : ''}` : a.scope === 'plugin' ? `FROM PLUGIN · ${a.plugin}` : 'ALL PROJECTS')); lastScope = grp; }
-      const prov = a.ai && App.prov(a.ai);
-      box.append(el('div', { class: 'agent', title: a.description || '' },
-        el('div', { class: 'ag-top' }, el('i', { style: `background:${a.color || '#888'}` }), el('b', {}, a.name),
-          a.claudeSubagent ? el('span', { class: 'badge sub', title: 'Also a Claude Code subagent: Claude can call it on its own' }, 'Claude subagent') : null),
-        a.description ? el('div', { class: 'muted small ag-desc' }, a.description) : null,
-        el('div', { class: 'muted small' }, [prov ? prov.name : 'Any AI', a.model, a.effort && `effort ${a.effort}`, a.mode && { ask: 'ask only', edit: 'edits files', full: 'full access' }[a.mode]].filter(Boolean).join(' · ')),
-        el('div', { class: 'ag-btns' },
-          el('button', { class: 'small primary', onclick: () => Chat.useAgent(a.id, false) }, 'Use'),
-          el('button', { class: 'small', title: 'Add as a subagent to the next message', onclick: () => Chat.useAgent(a.id, true) }, '+ Team'),
-          a.readOnly ? el('button', { class: 'small', title: 'This agent comes from a plugin. Make your own copy to change it.', onclick: () => { const t = Object.assign({}, a); delete t.id; delete t.readOnly; delete t.file; t.scope = App.folder ? 'project' : 'global'; openEditor(null, t); } }, 'Copy and edit') : el('button', { class: 'small', onclick: () => openEditor(a) }, 'Edit'),
-          a.readOnly ? null : el('button', { class: 'small', title: 'Delete', html: icon('trash'), onclick: async () => { if (!confirm(`Delete the agent "${a.name}"?`)) return; try { await C.agents.remove(a.id, App.folder); await Chat.reloadAgents(); } catch (e) { toast(clean(e)); } } }))));
+      const g = group(a), prov = a.ai && App.prov(a.ai);
+      if (several && g !== last) box.append(el('div', { class: 'agroup' }, g)); last = g;
+      box.append(el('div', { class: 'ag-row', 'data-id': a.id },
+        el('button', { class: 'ag-use', onclick: () => Chat.useAgent($('#agent').value === a.id ? '' : a.id) }, el('i', { style: `background:${a.color || '#888'}` }),
+          el('span', { class: 'ag-text' }, el('b', {}, a.name), el('span', { class: 'ag-desc' }, a.description || ''), prov ? el('span', { class: 'ag-desc' }, `Always uses ${prov.name}`) : null), el('span', { class: 'ag-on', html: icon('check') })),
+        el('button', { class: 'tbtn', title: 'More', 'aria-label': `More for ${a.name}`, html: icon('more'), onclick: e => rowMenu(e.currentTarget, a) })));
     }
+    mark();
+  }
+  /** Shows which agent the chat is using. */
+  function mark() {
+    const cur = $('#agent').value;
+    for (const r of $$('#agentList .ag-row')) { const on = r.dataset.id === cur; r.classList.toggle('on', on); const b = r.querySelector('.ag-use'); b.setAttribute('aria-pressed', on); b.title = on ? 'In use. Click to stop using it' : 'Use in the chat'; }
+  }
+  const under = (b, items) => { const r = b.getBoundingClientRect(); showMenu(r.left, r.bottom + 4, items); };
+  function rowMenu(btn, a) {
+    under(btn, [
+      a.readOnly ? { label: 'Make my own copy', run: () => { const { id, readOnly, file, ...t } = a; openEditor({ ...t, scope: 'global' }); } } : { label: 'Change', run: () => openEditor(a) },
+      { label: 'Add to a team', run: () => Chat.useAgent(a.id, true) },
+      ...(a.readOnly ? [] : ['-', { label: 'Delete', run: async () => { if (!confirm(`Delete the agent "${a.name}"?`)) return; try { await C.agents.remove(a.id, App.folder); await Chat.reloadAgents(); } catch (e) { toast(clean(e)); } } }])]);
   }
 
-  function openEditor(agent, template) {
-    const a = Object.assign({ name: '', description: '', instructions: '', ai: '', model: '', effort: '', mode: '', color: '#7c3aed', claudeSubagent: false, scope: App.folder ? 'project' : 'global' }, template || {}, agent || {});
-    if (template) delete a.id;
-    const f = {};
-    const provOpts = [el('option', { value: '' }, 'Any AI (whatever is selected in the chat)'), ...App.config.order.map(App.prov).filter(p => p && p.enabled).map(p => el('option', { value: p.id }, p.name))];
-    const row = (label, input, hint) => [el('label', {}, label), el('div', {}, input, hint ? el('div', { class: 'muted small' }, hint) : null)];
+  // ---------- new agent: one question ----------
+  let wish = '', asking = 0;
+  const head = (title, note) => el('div', { class: 'sheet-head' }, el('h2', {}, title), note ? el('span', { class: 'muted small' }, note) : null, el('div', { class: 'spacer' }), el('button', { class: 'tbtn', title: 'Close', 'aria-label': 'Close', html: icon('x'), onclick: () => { asking++; closeModal(); } }));
+  async function start(a) { await Chat.reloadAgents(); Chat.useAgent(a.id); }
+  function create() {
+    let box, go; const p = App.prov($('#provider').value);
+    openModal(sh => sh.append(head('New agent'),
+      el('div', { class: 'sheet-body ag-make' },
+        el('label', { for: 'agentWish' }, 'What should it do?'),
+        box = el('textarea', { id: 'agentWish', rows: 3, placeholder: 'For example: Check my texts for spelling mistakes and show me what you changed', oninput: e => { wish = e.target.value; go.disabled = !wish.trim(); }, onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (wish.trim()) write(); } } }),
+        el('div', { class: 'row' }, el('span', { class: 'muted small' }, p ? `${p.name} writes the rest. You can check it before saving.` : 'Connect an AI and it writes the rest for you.'), el('div', { class: 'spacer' }), go = el('button', { class: 'primary', onclick: write }, 'Create')),
+        el('div', { class: 'ag-or' }, 'Or take a ready one'),
+        el('div', { class: 'ag-ready' }, ...templates.map(t => el('button', { onclick: () => ready(t) }, el('i', { style: `background:${t.color}` }), el('span', {}, el('b', {}, t.name), el('small', {}, t.short)))))
+      )));
+    box.value = wish; go.disabled = !wish.trim(); setTimeout(() => box.focus(), 30);
+  }
+  async function ready(t) {
+    try {
+      const have = App.agents.find(a => a.name === t.name && !a.readOnly), a = have || await C.agents.save({ ...t, scope: 'global' }, App.folder);
+      closeModal(); await start(a);
+    } catch (e) { toast(clean(e)); }
+  }
+  async function write() {
+    const mine = ++asking, text = wish.trim(), p = App.prov($('#provider').value), model = $('#model').value;
+    const own = async () => { asking++; done(await C.agents.draft({ text })); };
+    const done = r => { wish = ''; openEditor(r.agent, r.by ? `${r.by} wrote this from your words. Change what you like.` : r.error ? `${p.name} couldn't help right now, so these are your own words. That works too.` : 'These are your own words. Change what you like.'); };
+    if (!p) return own();
+    openModal(sh => sh.append(head('New agent'), el('div', { class: 'sheet-body ag-wait', role: 'status' }, el('i', { style: `background:${p.color}` }), el('b', {}, `${p.name} is writing your agent…`), el('span', { class: 'muted' }, 'This takes a few seconds.'), el('button', { class: 'small', onclick: own }, "Don't wait, use my own words"))), { keep: true });
+    try { const r = await C.agents.draft({ text, providerId: p.id, model: model.startsWith('__') ? '' : model }); if (mine === asking) done(r); }
+    catch (e) { if (mine === asking) { create(); toast(clean(e)); } }
+  }
+
+  // ---------- check or change an agent ----------
+  const MODES = [['', 'Same as in the chat'], ['ask', 'No, only answer'], ['edit', 'Change files'], ['full', 'Files and commands']];
+  function openEditor(agent, note) {
+    const a = Object.assign({ name: '', description: '', instructions: '', ai: '', model: '', effort: '', mode: '', color: '', claudeSubagent: false, scope: 'global' }, agent || {}), isNew = !a.id;
+    const f = {}; let mode = a.mode || '', color = a.color, err;
+    const field = (label, input, hint) => { input.id = input.id || 'ag-' + label.toLowerCase().replace(/\W+/g, '-'); return el('div', { class: 'ag-field' }, el('label', { for: input.id }, label), input, hint ? el('small', { class: 'muted' }, hint) : null); };
     const modelList = el('datalist', { id: 'agentModels' });
     const fillModels = async pid => {
-      modelList.innerHTML = '';
-      if (!pid) return;
-      const info = App.models[pid] || await C.ai.models(pid).catch(() => ({ models: [] }));
-      App.models[pid] = info;
+      modelList.innerHTML = ''; if (!pid) return;
+      const info = App.models[pid] || await C.ai.models(pid).catch(() => ({ models: [] })); App.models[pid] = info;
       for (const m of info.models || []) modelList.append(el('option', { value: m.id }, m.label || m.id));
     };
-    openModal(sh => {
-      sh.append(el('div', { class: 'sheet-head' }, el('h2', {}, agent && agent.id ? `Edit agent: ${agent.name}` : 'New agent'), el('div', { class: 'spacer' }), el('button', { class: 'tbtn', onclick: closeModal }, '✕')),
-        el('div', { class: 'sheet-body' }, el('div', { class: 'prov-body' },
-          ...row('Name', f.name = el('input', { value: a.name, placeholder: 'e.g. Code Reviewer' })),
-          ...row('When to use it', f.description = el('input', { value: a.description, placeholder: 'One sentence: what this agent is for' }), 'Also tells Claude when to call it as a subagent'),
-          ...row('Instructions', f.instructions = el('textarea', { rows: 10, placeholder: 'How this agent should think and work, what to focus on, what to avoid, how to format results…' }, a.instructions)),
-          ...row('Preferred AI', f.ai = el('select', { onchange: e => fillModels(e.target.value) }, ...provOpts)),
-          ...row('Model', [f.model = el('input', { value: a.model, list: 'agentModels', placeholder: 'empty = the AI\'s default' }), modelList]),
-          ...row('Effort', f.effort = el('select', {}, ...['', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map(v => el('option', { value: v }, v || 'Default')))),
-          ...row('Permission', f.mode = el('select', {}, el('option', { value: '' }, 'Use the chat setting'), el('option', { value: 'ask' }, 'Ask only (no file changes)'), el('option', { value: 'edit' }, 'May edit files'), el('option', { value: 'full' }, 'Full access (edit + run commands)'))),
-          ...row('Color', f.color = el('input', { type: 'color', value: a.color || '#7c3aed', style: 'width:48px;height:28px;padding:0' })),
-          ...row('Available in', f.scope = el('select', {}, el('option', { value: 'project', disabled: !App.folder }, App.folder ? `This project only (${App.base(App.folder)}/.codidor/agents)` : 'This project (open a folder first)'), el('option', { value: 'global' }, 'All projects')),
-            'Project agents are saved as files in the project, so you can commit and share them.'),
-          ...row('Claude Code', el('label', { class: 'row' }, f.claudeSubagent = el('input', { type: 'checkbox', checked: !!a.claudeSubagent }), 'Also make it a Claude Code subagent'),
-            'Claude can then delegate to this agent by itself while it works (saved in .claude/agents).')
-        )),
-        el('div', { class: 'sheet-foot' }, el('span', { class: 'muted', id: 'agentErr' }), el('div', { class: 'spacer' }),
-          el('button', { onclick: closeModal }, 'Cancel'),
-          el('button', { class: 'primary', onclick: save }, 'Save agent')));
-    }, { wide: true });
-    f.ai.value = a.ai || ''; f.effort.value = a.effort || ''; f.mode.value = a.mode || ''; f.scope.value = App.folder ? a.scope : 'global';
-    fillModels(f.ai.value);
-    setTimeout(() => f.name.focus(), 30);
-    async function save() {
-      const out = { id: agent && agent.id, name: f.name.value.trim(), description: f.description.value.trim(), instructions: f.instructions.value, ai: f.ai.value, model: f.model.value.trim(), effort: f.effort.value, mode: f.mode.value, color: f.color.value, claudeSubagent: f.claudeSubagent.checked, scope: f.scope.value };
-      try { await C.agents.save(out, App.folder); closeModal(); await Chat.reloadAgents(); toast(`Agent "${out.name}" saved.`); }
-      catch (e) { $('#agentErr').textContent = clean(e); }
+    const pills = el('div', { class: 'ag-pills', role: 'radiogroup', 'aria-label': 'Is it allowed to change things?' }, ...MODES.map(([v, t]) => el('button', { type: 'button', role: 'radio', 'data-v': v, onclick: () => { mode = v; paint(); } }, t)));
+    const paint = () => pills.querySelectorAll('button').forEach(b => { const on = b.dataset.v === mode; b.classList.toggle('on', on); b.setAttribute('aria-checked', on); });
+    openModal(sh => sh.append(head(isNew ? 'Your new agent' : `Change ${a.name}`),
+      el('div', { class: 'sheet-body ag-make' }, note ? el('p', { class: 'muted ag-note' }, note) : null,
+        field('Name', f.name = el('input', { value: a.name, placeholder: 'For example: Spell checker' })),
+        field('What should it do?', f.instructions = el('textarea', { rows: 8, placeholder: 'Write it like you would tell a person' }, a.instructions)),
+        el('div', { class: 'ag-field' }, el('span', { class: 'ag-lab' }, 'Is it allowed to change things?'), pills),
+        el('details', { class: 'ag-more' }, el('summary', {}, 'More settings'), el('div', { class: 'ag-grid' },
+          field('Short description', f.description = el('input', { value: a.description, placeholder: 'Empty = first sentence from above' })),
+          field('Which AI?', f.ai = el('select', { onchange: e => { f.model.value = ''; fillModels(e.target.value); } }, el('option', { value: '' }, 'The one picked in the chat'), ...App.config.order.map(App.prov).filter(p => p && p.enabled).map(p => el('option', { value: p.id }, p.name)))),
+          field('Model', f.model = el('input', { value: a.model, list: 'agentModels', placeholder: 'Normal model of that AI' })), modelList,
+          field('How long may it think?', f.effort = el('select', {}, ...[['', 'Normal'], ['minimal', 'Very short'], ['low', 'Short'], ['medium', 'Medium'], ['high', 'Long'], ['xhigh', 'Very long'], ['max', 'As long as possible']].map(([v, t]) => el('option', { value: v }, t)))),
+          field('Where can I use it?', f.scope = el('select', {}, el('option', { value: 'global' }, 'In all projects'), el('option', { value: 'project', disabled: !App.folder }, App.folder ? `Only in ${App.base(App.folder)}` : 'Only in one project (open it first)')), 'For one project, it is saved as a file in that folder, so your team gets it too.'),
+          field('Color', f.color = el('input', { type: 'color', value: a.color || '#7c3aed', oninput: e => { color = e.target.value; } })),
+          el('label', { class: 'row' }, f.claudeSubagent = el('input', { type: 'checkbox', checked: !!a.claudeSubagent }), 'Claude may also call this agent by itself')))),
+      el('div', { class: 'sheet-foot' }, err = el('span', { class: 'bad', role: 'alert' }), el('div', { class: 'spacer' }),
+        isNew ? el('button', { onclick: () => save(false) }, 'Save') : el('button', { onclick: closeModal }, 'Cancel'),
+        el('button', { class: 'primary', onclick: () => save(isNew) }, isNew ? 'Save and use' : 'Save'))), { keep: true });
+    f.ai.value = a.ai || ''; f.effort.value = a.effort || ''; f.scope.value = a.scope === 'project' && App.folder ? 'project' : 'global'; paint(); fillModels(f.ai.value);
+    if (f.ai.value !== (a.ai || '')) { f.ai.append(el('option', { value: a.ai }, `${(App.prov(a.ai) || {}).name || a.ai} (not connected)`)); f.ai.value = a.ai; }
+    setTimeout(() => (a.name ? f.instructions : f.name).focus({ preventScroll: true }), 30);
+    async function save(use) {
+      if (!f.name.value.trim()) { err.textContent = 'Give it a name.'; return f.name.focus(); }
+      if (!f.instructions.value.trim()) { err.textContent = 'Write what it should do.'; return f.instructions.focus(); }
+      const out = { id: a.id, name: f.name.value.trim(), description: f.description.value.trim(), instructions: f.instructions.value, ai: f.ai.value, model: f.model.value.trim(), effort: f.effort.value, mode, color, claudeSubagent: f.claudeSubagent.checked, scope: f.scope.value };
+      try { const saved = await C.agents.save(out, App.folder); closeModal(); if (use) await start(saved); else { await Chat.reloadAgents(); toast(`${saved.name} is saved.`); } }
+      catch (e) { err.textContent = clean(e); }
     }
   }
 
   // ---------- import .md ----------
-  const scopeNow = () => App.folder ? 'project' : 'global';
   async function askScope(n) {
     if (!App.folder) return 'global';
     return new Promise(resolve => {
@@ -129,7 +166,7 @@ const Agents = (() => {
     const setDoc = (n, t) => { name = n; text = t; docLabel.textContent = n ? `📄 ${n} (${t.length < 1000 ? t.length + " characters" : Math.round(t.length / 1000) + "k characters"})` : 'No document chosen'; genBtn.disabled = !t; };
     openModal(sh => {
       const picker = el('input', { type: 'file', accept: '.md,.markdown,.txt', class: 'hidden', onchange: async e => { const f = e.target.files[0]; if (f) setDoc(f.name, await f.text()); e.target.value = ''; } });
-      sh.append(el('div', { class: 'sheet-head' }, el('h2', {}, '✨ Create agents from a document'), el('div', { class: 'spacer' }), el('button', { class: 'tbtn', onclick: closeModal }, '✕')),
+      sh.append(el('div', { class: 'sheet-head' }, el('h2', {}, 'Several agents from a document'), el('div', { class: 'spacer' }), el('button', { class: 'tbtn', onclick: closeModal }, '✕')),
         el('div', { class: 'sheet-body' },
           el('p', { class: 'muted' }, 'Pick a Markdown file, for example a team description, a project spec or a list of roles. An AI reads it and proposes agents. You can review and edit them before anything is saved.'),
           el('div', { class: 'row' }, picker,
@@ -191,19 +228,15 @@ const Agents = (() => {
       }
       closeModal(); await Chat.reloadAgents();
       document.body.classList.remove('side-hidden'); setView('agents');
-      toast(`Created ${ok} agent${ok > 1 ? 's' : ''}. Use them alone or tick several under 👥 Team.`, 6000);
+      toast(`Created ${ok} agent${ok > 1 ? 's' : ''}. Click one to use it.`, 6000);
     }
   }
 
   async function init() {
     templates = await C.agents.templates();
-    const sel = $('#agentTemplate');
-    for (const [i, t] of templates.entries()) sel.append(el('option', { value: String(i) }, `${t.name}: ${t.description}`));
-    sel.onchange = () => { const t = templates[Number(sel.value)]; sel.value = ''; if (t) openEditor(null, t); };
-    $('#btnNewAgent').onclick = () => openEditor();
-    $('#btnAgentImport').onclick = () => $('#agentFileInput').click();
+    $('#btnNewAgent').onclick = create;
+    $('#btnAgentMore').onclick = e => under(e.currentTarget, [{ label: 'Write one myself', run: () => openEditor() }, { label: 'Several from a document…', run: () => fromDocument() }, { label: 'From agent files (.md)…', run: () => $('#agentFileInput').click() }]);
     $('#agentFileInput').onchange = async e => { const fs = [...e.target.files]; e.target.value = ''; importFiles(await Promise.all(fs.map(async f => ({ name: f.name, text: await f.text() })))); };
-    $('#btnAgentFromDoc').onclick = () => fromDocument();
     // Drag & drop .md files anywhere on the Agents panel.
     const zone = $('#view-agents');
     zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('dragging'); });
@@ -219,5 +252,5 @@ const Agents = (() => {
     C.agents.onChanged(reload);
     C.fs.onChanged(paths => { if (paths.some(p => /[\\/]\.(codidor|claude)[\\/]agents([\\/]|$)/i.test(p))) reload(); });
   }
-  return { render, openEditor, init, importPaths, fromDocument, detect };
+  return { render, mark, create, openEditor, init, importPaths, fromDocument, detect };
 })();

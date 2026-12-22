@@ -52,7 +52,7 @@ const Kit = (() => {
       { id: 'mode-edit', t: 'Permission: Edit files', i: 'edit', run: () => setMode('edit') },
       { id: 'mode-full', t: 'Permission: Full access', i: 'terminal', run: () => setMode('full') },
       { id: 'auto', t: `Auto-switch: turn ${App.config && App.config.autoSwitch ? 'off' : 'on'}`, i: 'switch', run: () => { const c = $('#autoSwitch'); c.checked = !c.checked; c.dispatchEvent(new Event('change')); } },
-      { id: 'newagent', t: 'New agent…', i: 'agents', run: () => Agents.openEditor() },
+      { id: 'newagent', t: 'New agent…', i: 'agents', run: () => Agents.create() },
       { id: 'agentdoc', t: 'Create agents from a document…', i: 'wand', run: () => Agents.fromDocument() },
       { id: 'settings', t: 'Settings', k: 'Ctrl ,', i: 'gear', run: () => Settings.open() },
       { id: 'theme-system', t: 'Theme: follow Windows', i: 'sun', run: () => setTheme('system') },
