@@ -29,7 +29,7 @@ async function runOne(p, ctx, opts, emit) {
     } catch (e) {
       if (e.kind === 'badflag' && ctx.toolArgs && ctx.toolArgs.length && /plugin-dir|mcp-config|allowedTools|add-dir|mcp_servers/i.test(e.message)) { emit && emit({ type: 'info', text: `${p.name} is too old for plugins and MCP servers from Codidor. Update it in AI accounts. Answering without them.` }); ctx = Object.assign({}, ctx, { toolArgs: [] }); continue; }
       if (e.kind === 'badflag' && effort) { emit && emit({ type: 'info', text: `${p.name} doesn't accept effort "${effort}", using its default effort.` }); effort = ''; continue; }
-      if (e.kind === 'model' && p.type === 'cli' && p.models === 'claude' && model !== 'claude-sonnet-5-5') { emit && emit({ type: 'info', text: `Claude rejected "${model}", trying Sonnet 5.5.` }); model = 'claude-sonnet-5-5'; continue; }
+      if (e.kind === 'model' && p.type === 'cli' && p.models === 'claude' && model !== 'claude-sonnet-5-5') { const next = models.claudeFallback(model); emit && emit({ type: 'info', text: `Claude rejected "${model}", trying ${/opus/.test(next) ? 'Opus' : 'Sonnet'} 5.5.` }); model = next; continue; }
       if (e.kind === 'model' && p.type === 'cli' && p.models === 'claude') e.message += ' Your Claude Code is probably outdated: open AI accounts and click "Update".';
       throw e;
     }

@@ -34,9 +34,10 @@ function loadConfig() {
     const d = def.providers.find(x => x.id === p.id);
     if (d) for (const [k, v] of Object.entries(d)) if (p[k] === undefined) p[k] = JSON.parse(JSON.stringify(v));
   }
-  // Claude aliases ("opus") become exact IDs, so an outdated Claude Code can't map them to retired models.
-  const CLAUDE_IDS = { default: '', best: 'claude-opus-5-5', opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5', fable: 'claude-fable-5-2', 'opus[1m]': 'claude-opus-5-5[1m]', 'sonnet[1m]': 'claude-sonnet-5-5[1m]' };
-  for (const p of cfg.providers) if (p.models === 'claude' && Object.prototype.hasOwnProperty.call(CLAUDE_IDS, p.model)) p.model = CLAUDE_IDS[p.model];
+  // Claude short names ("opus") become exact IDs, so an outdated Claude Code can't map them to older models.
+  // "[1m]" is dropped: Opus and Sonnet have the large context built in since version 5.
+  const { claudeAlias } = require('./models');
+  for (const p of cfg.providers) if (p.models === 'claude' && p.model) p.model = p.model === 'default' ? '' : claudeAlias(p.model) || String(p.model).replace(/^(claude-(?:opus|sonnet)-5(?:-\d+)?)\[1m\]$/, '$1');
   // v2 -> v3: Codex used whatever model was in its own config file, which can be outdated. Use the account default.
   if ((cfg.version || 0) < 3) { cfg.version = 3; writeJson(CONFIG, cfg); }
   const ids = cfg.providers.map(p => p.id);

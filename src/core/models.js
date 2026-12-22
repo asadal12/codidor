@@ -1,26 +1,84 @@
 'use strict';
 // Which models and effort levels each AI offers. Asked live from the tool / API where possible.
-const { spawn } = require('child_process');
+const os = require('os');
 const plat = require('./platform');
 
 const cache = new Map(); // providerId -> { at, result }
 const TTL = 10 * 60 * 1000;
 
-// Exact model IDs (not aliases like "opus"): an outdated Claude Code maps aliases to retired models.
+// Exact model IDs (not aliases like "opus"): an outdated Claude Code maps aliases to older models.
+// This list is always offered. Newer models are added by asking Claude Code itself (claudeModels).
 const CLAUDE = {
   models: [
-    { id: 'claude-opus-5-5', label: 'Opus 5.5' },
-    { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+    { id: 'claude-opus-5-6', label: 'Opus 5.6' }, { id: 'claude-opus-5-5', label: 'Opus 5.5' },
+    { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
     { id: 'claude-haiku-5-5', label: 'Haiku 5.5 (fastest)' },
-    { id: 'claude-fable-5-2', label: 'Fable 5.2 (if your plan includes it)' },
-    { id: 'claude-opus-5-5[1m]', label: 'Opus 5.5 · 1M context' },
-    { id: 'claude-sonnet-5-5[1m]', label: 'Sonnet 5.5 · 1M context' }
+    { id: 'claude-fable-5-2', label: 'Fable 5.2 (if your plan includes it)' }
   ],
   efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-  defaultModel: 'claude-sonnet-5-5',
+  defaultModel: 'claude-sonnet-5-6',
   source: 'Claude Code'
 };
-const CLAUDE_ALIASES = { default: 'claude-sonnet-5-5', best: 'claude-opus-5-5', opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5', fable: 'claude-fable-5-2', 'opus[1m]': 'claude-opus-5-5[1m]', 'sonnet[1m]': 'claude-sonnet-5-5[1m]' };
+const FAMILIES = ['opus', 'sonnet', 'haiku', 'fable'];
+const parseClaude = id => { const x = String(id || '').match(/^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?$/); return x && { family: x[1], v: +x[2] * 100 + +(x[3] || 0) }; };
+let known = CLAUDE.models;
+
+/** Built-in models plus what Claude Code reports: sorted, the two newest of each kind. */
+function mergeClaude(reported) {
+  const all = CLAUDE.models.slice();
+  for (const x of reported || []) {
+    const id = String((x && (x.resolvedModel || x.value)) || '').replace(/\[1m\]$/, ''), p = parseClaude(id);
+    if (!p) continue;
+    const efforts = Array.isArray(x.supportedEffortLevels) ? x.supportedEffortLevels.filter(e => typeof e === 'string') : [];
+    const at = all.findIndex(y => y.id === id);
+    if (at >= 0) { if (efforts.length) all[at] = { ...all[at], efforts }; continue; }
+    const name = `${p.family[0].toUpperCase() + p.family.slice(1)} ${Math.floor(p.v / 100)}${p.v % 100 ? '.' + p.v % 100 : ''}`;
+    all.push({ id, label: name, ...(efforts.length ? { efforts } : {}) });
+  }
+  const rank = f => { const i = FAMILIES.indexOf(f); return i < 0 ? FAMILIES.length : i; }, seen = {};
+  return all.map(x => ({ x, p: parseClaude(x.id) }))
+    .sort((a, b) => rank(a.p.family) - rank(b.p.family) || a.p.family.localeCompare(b.p.family) || b.p.v - a.p.v)
+    .filter(({ p }) => (seen[p.family] = (seen[p.family] || 0) + 1) <= 2).map(({ x }) => x);
+}
+
+/** Ask Claude Code which models it knows. No message is sent, so this uses no tokens. */
+function claudeModels() {
+  return new Promise(resolve => {
+    const file = plat.resolveCommand('claude');
+    if (!file) return resolve(null);
+    let child; try { child = plat.spawnTool(file, ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config'], { cwd: os.tmpdir(), env: plat.childEnv() }); } catch (_) { return resolve(null); }
+    let buf = '', done = false;
+    const fin = r => { if (done) return; done = true; clearTimeout(t); plat.killTree(child); resolve(r); };
+    const t = setTimeout(() => fin(null), 15000);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', d => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i); buf = buf.slice(i + 1);
+        let m; try { m = JSON.parse(line); } catch (_) { continue; }
+        if (!m || m.type !== 'control_response') continue;
+        const list = m.response && m.response.response && m.response.response.models;
+        return fin(Array.isArray(list) ? list : null);
+      }
+    });
+    child.stderr.on('data', () => {});
+    child.on('error', () => fin(null));
+    child.on('close', () => fin(null));
+    child.stdin.on('error', () => {});
+    child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'models', request: { subtype: 'initialize' } }) + '\n');
+  });
+}
+
+/** "opus" → the exact ID of the newest Opus. Returns null when it isn't a short name. */
+function claudeAlias(name) {
+  if (name === 'default') return CLAUDE.defaultModel;
+  const family = name === 'best' ? 'opus' : String(name || '').replace(/\[1m\]$/, '');
+  const hit = FAMILIES.includes(family) && known.find(x => parseClaude(x.id).family === family);
+  return hit ? hit.id : null;
+}
+/** What to try when Claude rejects a model: Opus 5.5 for the newer Opus, else Sonnet 5.5. */
+const claudeFallback = id => /^claude-opus-5-([6-9]|\d\d)$/.test(id) ? 'claude-opus-5-5' : 'claude-sonnet-5-5';
 const CODEX_FALLBACK = {
   models: [
     { id: 'gpt-5.6-sol', label: 'GPT-5.6 Sol' }, { id: 'gpt-5.6-terra', label: 'GPT-5.6 Terra' },
@@ -121,7 +179,7 @@ async function list(p, { refresh } = {}) {
   if (!refresh && c && Date.now() - c.at < TTL) return c.result;
   let r = null;
   try {
-    if (p.type === 'cli' && p.models === 'claude') r = CLAUDE;
+    if (p.type === 'cli' && p.models === 'claude') { known = mergeClaude(await claudeModels()); r = { ...CLAUDE, models: known }; }
     else if (p.type === 'cli' && p.models === 'codex') r = (await codexModels()) || CODEX_FALLBACK;
     else if (p.type === 'cli' && p.models === 'agy') r = (await agyModels()) || { models: [], efforts: AGY_EFFORTS, source: 'none' };
     else if (p.type !== 'cli') r = await apiModels(p);
@@ -133,11 +191,11 @@ async function list(p, { refresh } = {}) {
 
 /** The model to actually pass: the user's pick, else (for Codex) the account's default, so an outdated model in the tool's own config can't break it. */
 async function resolveModel(p) {
-  if (p.model && p.type === 'cli' && p.models === 'claude') return CLAUDE_ALIASES[p.model] || p.model;
+  if (p.model && p.type === 'cli' && p.models === 'claude') return claudeAlias(p.model) || p.model;
   if (p.model) return p.model;
   if (p.type === 'cli' && p.models === 'codex') { const r = await list(p); return r.defaultModel || (r.models[0] && r.models[0].id) || CODEX_FALLBACK.defaultModel; }
   if (p.type === 'cli' && p.models === 'claude') return CLAUDE.defaultModel;
   return '';
 }
 
-module.exports = { list, resolveModel, clear: () => cache.clear(), CLAUDE_ALIASES };
+module.exports = { list, resolveModel, clear: () => cache.clear(), mergeClaude, claudeAlias, claudeFallback };
