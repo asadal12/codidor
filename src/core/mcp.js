@@ -147,6 +147,68 @@ function parsePasted(text) {
   return out;
 }
 
+// ---------- connectors that take one click ----------
+const READY = [
+  { name: 'playwright', title: 'Playwright', text: 'Lets the AIs use a browser', config: { type: 'stdio', command: 'npx', args: ['-y', '@playwright/mcp@latest'] } },
+  { name: 'github', title: 'GitHub', text: 'Issues, pull requests and code', config: { type: 'http', url: 'https://api.githubcopilot.com/mcp/' },
+    needs: { kind: 'header', key: 'Authorization', format: 'Bearer {}', label: 'Your GitHub key', link: 'https://github.com/settings/personal-access-tokens/new', help: 'GitHub needs a key (it calls it a "personal access token"). Create one there, give it only the projects it needs, and paste it here.' } },
+  { name: 'context7', title: 'Context7', text: 'Up-to-date help for code libraries', config: { type: 'http', url: 'https://mcp.context7.com/mcp' } },
+  { name: 'files', title: 'Files', text: 'Read and change another folder', config: { type: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem'] },
+    needs: { kind: 'folder', label: 'Folder', help: 'The AIs can read and change everything in this folder.' } },
+  { name: 'chrome-devtools', title: 'Chrome DevTools', text: 'Finds errors and slow parts of a website', config: { type: 'stdio', command: 'npx', args: ['-y', 'chrome-devtools-mcp@latest'] } },
+  { name: 'deepwiki', title: 'DeepWiki', text: 'Explains public GitHub projects', config: { type: 'http', url: 'https://mcp.deepwiki.com/mcp' } },
+  { name: 'memory', title: 'Memory', text: 'Remembers things between chats', config: { type: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-memory'] } },
+  { name: 'microsoft-learn', title: 'Microsoft Learn', text: 'Official help for Microsoft products', config: { type: 'http', url: 'https://learn.microsoft.com/api/mcp' } }
+];
+
+/** A short name from an address or a package: https://mcp.linear.app/sse -> linear, @playwright/mcp@latest -> playwright */
+function nameFrom(v) {
+  let n = '';
+  if (/^https?:/i.test(v)) { try { const p = new URL(v).hostname.split('.').filter(x => !/^(www|mcp|api|app|server)$/i.test(x)); n = p.length > 1 ? p[p.length - 2] : p[0]; } catch (_) {} }
+  else { const [, scope, pkg] = String(v).replace(/\\/g, '/').replace(/\/+$/, '').match(/^(?:@([^/]+)\/)?(.*)$/); const base = pkg.split('/').pop().replace(/@[^@]*$/, '').replace(/\.(js|mjs|cjs|ts|py|exe|cmd)$/i, ''); n = base.replace(/(^|[-_])(mcp|server)(?=[-_]|$)/gi, '').replace(/^[-_]+/, '') || scope || base; }
+  n = String(n).replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '').slice(0, 40); return NAME_RE.test(n) ? n : 'connector';
+}
+const words = line => (String(line).match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) || []).map(x => x.replace(/"([^"]*)"|'([^']*)'/g, (_, a, b) => a !== undefined ? a : b));
+const STARTERS = /^(npx|npm|pnpm|yarn|bunx?|node|deno|uvx?|pipx?|python3?|py|docker|podman|dotnet|go|java|cmd|powershell|pwsh|bash|sh)(\.exe|\.cmd)?$/i;
+/**
+ * Whatever a connector's website shows: an address, a start command, "claude mcp add ...", or a JSON or TOML block.
+ * Returns [{ name, config }]. Nothing is started here.
+ */
+function fromText(text) {
+  text = String(text || '').trim().replace(/^```[\w-]*[ \t]*\r?\n?/, '').replace(/\r?\n?```$/, '').trim();
+  if (!text) throw new Error('Paste an address, a command or a block of code.');
+  if (text[0] === '{') return parsePasted(text);
+  if (/^"[^"]+"\s*:/.test(text)) return parsePasted(`{${text}}`);
+  if (/^\[mcp_servers\./m.test(text)) {
+    let t; try { t = require('smol-toml').parse(text); } catch (_) { throw new Error('This block is not complete. Copy all of it and paste it again.'); }
+    return parsePasted(JSON.stringify({ mcpServers: t.mcp_servers }));
+  }
+  if (/^https?:\/\/\S+$/i.test(text)) return [{ name: nameFrom(text), config: toClaude(normalize('x', { url: text })) }];
+  const w = words(text.replace(/[\\^`][ \t]*\r?\n\s*/g, ' ').split(/\r?\n/).find(l => l.trim() && !/^\s*#/.test(l)).replace(/^\s*(\$|>|PS [^>]*>)\s+/, ''));
+  const c = { env: {}, headers: {} }, pair = (o, v, sep) => { const i = v.indexOf(sep); if (i > 0) o[v.slice(0, i).trim()] = v.slice(i + sep.length).trim(); }, isPair = v => /^[A-Za-z_]\w*=/.test(v || '');
+  let name = '', rest = [];
+  if (/^(claude|codex|gemini)$/i.test(w[0]) && w[1] === 'mcp' && /^add(-json)?$/.test(w[2])) {
+    if (w[2] === 'add-json') { const n = w.slice(3).find(x => x[0] !== '-' && !/^(user|local|project)$/.test(x)), from = text.indexOf('{'); if (!n || from < 0) throw new Error('This command is not complete.'); return parsePasted(`{${JSON.stringify(n)}:${text.slice(from, text.lastIndexOf('}') + 1)}}`); }
+    for (let i = 3; i < w.length; i++) {
+      const [flag, inline] = /^--\w[\w-]*=/.test(w[i]) ? [w[i].slice(0, w[i].indexOf('=')), w[i].slice(w[i].indexOf('=') + 1)] : [w[i]], value = () => inline !== undefined ? inline : w[++i] || '';
+      if (flag === '--') { rest = w.slice(i + 1); break; }
+      if (/^(-e|--env)$/.test(flag)) { pair(c.env, value(), '='); while (isPair(w[i + 1])) pair(c.env, w[++i], '='); }
+      else if (/^(-H|--header)$/.test(flag)) pair(c.headers, value(), ':');
+      else if (flag === '--url') rest = [value()];
+      else if (/^(-t|--transport|-s|--scope)$/.test(flag)) { const v = value(); if (/^(-t|--transport)$/.test(flag)) c.type = v; }
+      else if (flag[0] === '-') continue;
+      else if (!name) name = flag;
+      else if (/^https?:/i.test(flag)) rest = [flag];
+      else { rest = w.slice(i); break; }
+    }
+  } else { while (isPair(w[0])) pair(c.env, w.shift(), '='); rest = w; if (!rest.length || !(STARTERS.test(rest[0]) || /[\\/]/.test(rest[0]) || /\.exe$/i.test(rest[0]))) throw new Error("Codidor doesn't recognize this. Paste the address, the command or the code block from the connector's website."); }
+  if (!rest.length) throw new Error('This command is not complete.');
+  if (/^https?:/i.test(rest[0])) c.url = rest[0]; else { c.command = rest[0]; c.args = rest.slice(1); delete c.type; }
+  // The package is the first thing after the starter that is no option.
+  if (!name) name = nameFrom(c.url || (STARTERS.test(c.command) && c.args.find(a => a[0] !== '-' && !/^(run|exec|dlx|x|tool|\/c)$/.test(a) && !STARTERS.test(a) && !isPair(a))) || c.command);
+  return [{ name: name.replace(/[^A-Za-z0-9_-]/g, '-'), config: toClaude(normalize(name, c)) }];
+}
+
 // ---------- per-AI wiring ----------
 
 /** Claude Code: a config file plus permission to use the tools without a prompt. */
@@ -242,8 +304,11 @@ async function test(server, { folder, env, timeoutMs = 30000 } = {}) {
     return { ok: true, ms: Date.now() - t0, server: info ? `${info.name || ''} ${info.version || ''}`.trim() : '', tools: (r.tools || []).map(t => ({ name: t.name, description: (t.description || '').split('\n')[0].slice(0, 200) })) };
   } catch (e) {
     let msg = e.message || String(e);
-    if (/ENOENT/.test(msg)) msg = `Couldn't start "${s.command}". Is it installed and on your PATH?`;
-    else if (/401|Unauthorized/i.test(msg)) msg = 'The server asks for a sign-in (401). Add the token as a header, or sign in with the AI\'s own tool.';
+    if (/ENOENT/.test(msg)) msg = /^np[xm]$/i.test(s.command) ? 'This connector needs Node.js. Install it from nodejs.org, restart Codidor and check again.' : /^uvx?$/i.test(s.command) ? 'This connector needs uv. Install it from docs.astral.sh/uv, restart Codidor and check again.' : `The program "${s.command}" was not found on this PC.`;
+    else if (/401|403|Unauthorized|Forbidden|Authorization header/i.test(msg)) msg = Object.keys(s.headers).length ? 'The key was not accepted. Click Change and paste a new one.' : 'It needs a sign-in. If its website gives you a key, click Change and add it.';
+    else if (/fetch failed|ENOTFOUND|ECONNREFUSED/i.test(msg)) msg = 'The address does not answer. Check the address and your internet connection.';
+    else if (/Connection closed/i.test(msg)) msg = 'It started, but stopped right away. Often a key or a setting is missing.';
+    else if (/^No answer after/.test(msg)) msg += ' The first start can take longer, so check again.';
     return { ok: false, error: msg, stderr: stderr.trim().split('\n').slice(-6).join('\n') };
   } finally { try { await client.close(); } catch (_) {} }
 }
@@ -277,4 +342,4 @@ function importExisting(items) {
   save(st); return true;
 }
 
-module.exports = { init, list, forAI, upsert, remove, setMeta, parsePasted, claudeArgs, codexArgs, agySync, test, scanExisting, importExisting, normalize, toClaude, NAME_RE };
+module.exports = { init, list, forAI, upsert, remove, setMeta, parsePasted, fromText, READY, claudeArgs, codexArgs, agySync, test, scanExisting, importExisting, normalize, toClaude, NAME_RE };

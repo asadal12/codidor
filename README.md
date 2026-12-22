@@ -72,14 +72,14 @@ You can see every file it reads or edits and every command it runs while it work
 
 ![Agents and a team of two](docs/screenshots/agents.png)
 
-**Plugins and MCP servers.** Codidor uses Claude Code's plugin format, so you can add marketplaces like `anthropics/claude-plugins-official` and install plugins with one click. What makes it different: they work for every AI, not only Claude.
+**Plugins.** Plugins teach your AIs something new. Click **Show plugins**, look around or search, and click **Add**. Codidor uses Claude Code's plugin format, but they work for every AI, not only Claude. Under **⋯ > Plugin sources** you can add other lists, for example from GitHub.
 
 - Plugin commands become `/commands` in the chat. Type `/` to see them. Codidor turns them into the prompt, so ChatGPT and Gemini can run them too. Your own `.claude/commands` work as well.
 - Skills are offered to every AI. When a task matches, the AI reads the skill's instructions first.
 - Agents from plugins show up in the Agents view.
 - Claude gets the plugin natively, so hooks work there too (hooks are Claude-only).
 
-MCP servers are set up once and shared. Add one (or paste the JSON block from its README), pick which AIs may use it, and click Test to see its tools. Servers you already set up in Claude Code or Codex can be shared with the other AIs in one click. For Gemini, Codidor keeps its servers in Antigravity's MCP config and never touches your own entries.
+**Connectors (MCP servers).** Connectors let your AIs use other things, like GitHub or a browser. Pick a ready one, or paste whatever the connector's website shows: an address, a command, a `claude mcp add` line or a block of code. Codidor checks right away whether it works and shows what it can do. You add it once and choose which AIs may use it. Connectors you already have in Claude Code, Codex or Antigravity can be shared with the other AIs in one click. For Gemini, Codidor keeps them in Antigravity's MCP config and never touches your own entries.
 
 **Usage.** It shows how much of each plan you've used, when the limits reset, and which AI did how much work over the last two weeks.
 

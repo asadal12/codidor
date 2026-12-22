@@ -134,7 +134,7 @@ const Chat = (() => {
     { name: 'changes', description: 'See or undo what the AI changed last', run: () => reviewLast() },
     { name: 'search', description: 'Search in the project files', run: () => Search.show() },
     { name: 'plugins', description: 'Install and manage plugins', run: () => Plugins.show('plugins') },
-    { name: 'mcp', description: 'MCP servers for every AI', run: () => Plugins.show('mcp') },
+    { name: 'mcp', description: 'Connectors (MCP servers) for every AI', run: () => Plugins.show('mcp') },
     { name: 'agents', description: 'Open the agents', run: () => { document.body.classList.remove('side-hidden'); setView('agents'); } },
     { name: 'usage', description: 'How much of each plan is used', run: () => { document.body.classList.remove('side-hidden'); setView('usage'); } }
   ];

@@ -31,7 +31,7 @@
     <button data-view="search" class="act" title="Search in project (Ctrl+Shift+F)"><span data-icon="search"></span></button>
     <button data-view="chats" class="act" title="Chats and chat search (Ctrl+Shift+H)"><span data-icon="history"></span></button>
     <button data-view="agents" class="act" title="Agents (Ctrl+Shift+A)"><span data-icon="agents"></span></button>
-    <button data-view="plugins" class="act" title="Plugins and MCP servers (Ctrl+Shift+X)"><span data-icon="puzzle"></span></button>
+    <button data-view="plugins" class="act" title="Plugins and connectors (Ctrl+Shift+X)"><span data-icon="puzzle"></span></button>
     <button data-view="usage" class="act" title="Usage (Ctrl+Shift+U)"><span data-icon="gauge"></span></button>
     <button data-view="accounts" class="act" title="AI accounts"><span data-icon="plug"></span><i id="accBadge" class="badge-dot hidden"></i></button>
     <div class="spacer"></div>
@@ -96,8 +96,8 @@
       <div id="agentList"></div>
     </section>
     <section id="view-plugins" class="view hidden">
-      <header class="vhead"><span>Plugins &amp; MCP</span><div class="spacer"></div><button class="tbtn" id="btnPlgRefresh" title="Refresh"><span data-icon="refresh"></span></button></header>
-      <div class="ptabs" role="tablist"><button class="ptab on" data-tab="plugins" role="tab" aria-selected="true">Plugins</button><button class="ptab" data-tab="mcp" role="tab" aria-selected="false">MCP servers</button></div>
+      <header class="vhead"><span>Plugins and connectors</span><div class="spacer"></div><button class="tbtn" id="btnPlgMore" title="More" aria-label="More"><span data-icon="more"></span></button></header>
+      <div class="ptabs" role="tablist"><button class="ptab on" data-tab="plugins" role="tab" aria-selected="true">Plugins</button><button class="ptab" data-tab="mcp" role="tab" aria-selected="false">Connectors</button></div>
       <div id="plgBody"></div>
     </section>
     <section id="view-usage" class="view hidden">

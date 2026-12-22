@@ -40,7 +40,7 @@ const Kit = (() => {
       { id: 'search', t: 'Search in project', k: 'Ctrl Shift F', i: 'search', run: () => Search.show(Editor.selection()) },
       { id: 'chatsearch', t: 'Search chats', k: 'Ctrl Shift H', i: 'history', run: () => { document.body.classList.remove('side-hidden'); setView('chats'); $('#chatSearch').focus(); $('#chatSearch').select(); } },
       { id: 'plugins', t: 'Plugins', k: 'Ctrl Shift X', i: 'puzzle', run: () => Plugins.show('plugins') },
-      { id: 'mcp', t: 'MCP servers', i: 'puzzle', run: () => Plugins.show('mcp') },
+      { id: 'mcp', t: 'Connectors (MCP servers)', i: 'plug', run: () => Plugins.show('mcp') },
       { id: 'chatfind', t: 'Find in this chat', k: 'Ctrl F', i: 'search', run: () => Chat.find() },
       { id: 'term', t: 'Show or hide terminal', k: 'Ctrl J', i: 'terminal', run: () => Term.toggle() },
       { id: 'newterm', t: 'New terminal', i: 'terminal', run: () => Term.create() },
