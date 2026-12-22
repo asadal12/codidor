@@ -23,6 +23,7 @@ function defaultConfig() {
     cooldownMinutes: 60,
     reuseSessions: true,   // an AI that answers again only gets what is new since its last reply
     teamRounds: 3,         // how many rounds team agents may talk to each other (1 = no discussion)
+    remote: { mode: 'off', port: 4789, token: '' }, // use from the phone; off until the user turns it on
     defaultProvider: 'claude',
     defaultMode: 'edit',
     order: ['claude', 'codex', 'agy', 'anthropic-api', 'openai-api', 'gemini-api', 'openrouter-api', 'ollama'],

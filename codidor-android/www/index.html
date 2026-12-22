@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#171A23">
+<title>Codidor</title>
+<link rel="icon" href="data:,"><link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body class="dark">
+
+<div id="shell">
+  <!-- Top Bar -->
+  <header id="topbar">
+    <button id="btnHostPill" class="host-pill" aria-label="Connection settings">
+      <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+      <span id="connDot" class="conn-dot off"></span>
+      <span id="topTitle" class="top-title">Codidor</span>
+    </button>
+    <div class="spacer"></div>
+    <button id="btnCompact" class="icon-btn hidden" title="Compact chat" aria-label="Compact chat">
+      <svg viewBox="0 0 24 24"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/></svg>
+    </button>
+    <button id="btnNewChat" class="icon-btn hidden" title="New chat" aria-label="New chat">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <button id="btnConnectTop" class="icon-btn" title="Connect to PC" aria-label="Connect to PC">
+      <svg viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v4a6 6 0 0 1-12 0V8z"/></svg>
+    </button>
+  </header>
+
+  <!-- Reconnect banner -->
+  <div id="connBanner" class="conn-banner hidden" role="status">
+    <span id="connBannerText">Connecting to your PC…</span>
+    <button id="btnRetryConn" class="mini-btn">Retry</button>
+  </div>
+
+  <!-- Main Screens -->
+  <main id="screens">
+    <!-- Onboarding / Pair Screen (shown when not paired) -->
+    <section id="view-pair" class="screen">
+      <div class="pair-wrap">
+        <div class="pair-hero">
+          <div class="mark big" aria-hidden="true"><i></i><i></i><i></i></div>
+          <h1>Codidor</h1>
+          <p class="muted">Chat with the AIs on your PC.</p>
+        </div>
+
+        <div class="card">
+          <p style="margin-top:0">On your PC, open Codidor and click the <strong>phone</strong> icon at the bottom left. Turn it on, then scan the code.</p>
+          <button id="btnScanQr" class="primary full">Scan the code</button>
+          <textarea id="pairLinkInput" rows="2" class="full" placeholder="Or paste the link here" aria-label="Link from the PC"></textarea>
+          <button id="btnApplyPairLink" class="full">Connect</button>
+          <div id="pairStatus" class="status-note" role="status"></div>
+          <details>
+            <summary class="muted small">Enter the address by hand</summary>
+            <label class="field"><span>Address of the PC</span><input id="hostUrlInput" type="url" class="full" placeholder="http://192.168.1.42:4789" autocapitalize="off" autocomplete="off"></label>
+            <label class="field"><span>Code</span><input id="hostTokenInput" type="password" class="full" autocapitalize="off" autocomplete="off"></label>
+            <button id="btnSaveConn" class="full">Connect</button>
+          </details>
+        </div>
+
+        <div id="savedHostsCard" class="card hidden">
+          <h3>Saved PCs</h3>
+          <div id="savedHostsList"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chat Screen -->
+    <section id="view-chat" class="screen hidden">
+      <div id="chatSubbar" class="subbar">
+        <span id="chatFolderChip" class="folder-chip">No folder</span>
+        <span id="chatCtxMeter" class="muted small"></span>
+        <div class="spacer"></div>
+        <span id="quotaBadge" class="quota-badge hidden"></span>
+      </div>
+
+      <div id="messages" class="messages">
+        <div id="chatEmpty" class="empty-state">
+          <h3>What should we build?</h3>
+          <p class="muted">Every AI sees the whole conversation. If one hits its limit on your PC, the next one carries on automatically.</p>
+          <div id="suggestChips" class="suggest-grid"></div>
+        </div>
+      </div>
+
+      <div id="liveBar" class="live-bar hidden" role="status" aria-live="polite"></div>
+
+      <footer id="composer">
+        <div id="slashMenu" class="slash-menu hidden" role="listbox"></div>
+        <div id="attachFileBanner" class="attach-file-banner hidden"></div>
+        <div id="attachmentTray" class="attachment-tray"></div>
+
+        <div class="chip-strip">
+          <button id="chipAI" class="chip ai-chip"></button>
+          <button id="chipMode" class="chip"></button>
+          <button id="chipAgent" class="chip"></button>
+          <button id="chipTeam" class="chip"></button>
+          <button id="chipContext" class="chip"></button>
+        </div>
+
+        <div class="compose-row">
+          <label class="icon-btn attach-btn" title="Attach photo or file" aria-label="Attach photo or file">
+            <input id="fileInput" type="file" multiple class="hidden">
+            <svg viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+          </label>
+          <textarea id="msgInput" rows="1" placeholder="Ask, or describe a change…"></textarea>
+          <button id="btnSend" class="send-btn" aria-label="Send">
+            <svg viewBox="0 0 24 24"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg>
+          </button>
+          <button id="btnStop" class="send-btn stop hidden" aria-label="Stop">
+            <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>
+          </button>
+        </div>
+      </footer>
+    </section>
+
+    <!-- Chats List Screen -->
+    <section id="view-chats" class="screen hidden">
+      <div class="panel-pad">
+        <div class="search-box">
+          <input id="chatSearchInput" type="search" placeholder="Search all chats on your PC…">
+        </div>
+        <div class="row gap" style="margin-top:8px">
+          <select id="chatsProjectFilter" class="grow"></select>
+          <button id="btnNewChatInFilter" class="primary">+ New chat</button>
+        </div>
+      </div>
+      <div id="chatsList" class="scroll-list"></div>
+    </section>
+
+    <!-- Files Browser Screen -->
+    <section id="view-files" class="screen hidden">
+      <div class="panel-pad">
+        <div class="row gap">
+          <select id="filesWorkspaceSelect" class="grow"></select>
+          <button id="btnFilesSearchToggle" class="icon-btn" title="Search in project" aria-label="Search in project">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+          </button>
+        </div>
+        <div id="filesSearchBar" class="search-box hidden" style="margin-top:8px">
+          <input id="filesSearchInput" type="search" placeholder="Search code in project…">
+        </div>
+        <div id="filesBreadcrumbs" class="breadcrumbs"></div>
+      </div>
+      <div id="filesList" class="scroll-list"></div>
+      <div id="fileViewer" class="file-viewer hidden">
+        <div class="fv-head">
+          <button id="btnCloseViewer" class="mini-btn">← Back</button>
+          <span id="fvName" class="fv-name mono"></span>
+          <button id="btnAskAboutFile" class="mini-btn primary">Ask AI</button>
+        </div>
+        <pre id="fvCode" class="fv-code mono"></pre>
+      </div>
+    </section>
+
+    <!-- Usage Screen -->
+    <section id="view-usage" class="screen hidden">
+      <div class="panel-pad row">
+        <h2 style="margin:0;font-size:16px">Plan Usage &amp; Quotas</h2>
+        <div class="spacer"></div>
+        <button id="btnClearCooldowns" class="mini-btn">Reset limits</button>
+        <button id="btnRefreshUsage" class="mini-btn primary">Refresh</button>
+      </div>
+      <div id="usageBody" class="scroll-list panel-pad"></div>
+    </section>
+  </main>
+
+  <!-- Bottom Tab Navigation -->
+  <nav id="tabbar" class="hidden" aria-label="Navigation">
+    <button class="tab active" data-tab="chat">
+      <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span>Chat</span>
+    </button>
+    <button class="tab" data-tab="chats">
+      <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5M12 7v5l3 2"/></svg>
+      <span>Chats</span>
+    </button>
+    <button class="tab" data-tab="files">
+      <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      <span>Files</span>
+    </button>
+    <button class="tab" data-tab="usage">
+      <svg viewBox="0 0 24 24"><path d="M12 20a8 8 0 1 0-8-8M12 12l4-4"/></svg>
+      <span>Usage</span>
+    </button>
+  </nav>
+</div>
+
+<!-- Bottom Sheet Modal -->
+<div id="sheetBackdrop" class="sheet-backdrop hidden">
+  <div id="sheet" class="sheet" role="dialog" aria-modal="true"></div>
+</div>
+
+<!-- QR Scanner Overlay -->
+<div id="qrModal" class="qr-modal hidden" role="dialog" aria-modal="true">
+  <div class="qr-head">
+    <b>Scan the code on your PC</b>
+    <button id="btnCloseQr" class="mini-btn">Cancel</button>
+  </div>
+  <div class="qr-stage">
+    <video id="qrVideo" playsinline autoplay muted></video>
+    <div class="qr-reticle"></div>
+  </div>
+</div>
+
+<!-- Toasts -->
+<div id="toasts"></div>
+
+<script src="jsqr.js"></script>
+<script src="md.js"></script>
+<script src="secure.js"></script>
+<script src="api.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

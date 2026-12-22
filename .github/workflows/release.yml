@@ -1,0 +1,38 @@
+# Makes a release from a version tag and lets the other workflows attach their files.
+#
+#   git tag -a v0.15.0 -m "What's new"
+#   git push origin v0.15.0
+#
+# The text of the tag becomes the text of the release.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag fits the version of the app
+        run: test "$TAG" = "v$(node -p "require('./package.json').version")"
+
+      - name: Make the release
+        run: |
+          git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
+          git tag -l --format='%(contents)' "$TAG" > "$RUNNER_TEMP/notes.md"
+          gh release view "$TAG" || gh release create "$TAG" --verify-tag --title "Codidor ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"
+
+      # A release made by a workflow doesn't start other workflows by itself.
+      - name: Build the apps
+        run: for w in windows mac linux android; do gh workflow run "$w.yml" --ref "$TAG" -f tag="$TAG"; done

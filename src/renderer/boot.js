@@ -29,6 +29,8 @@
   if (App.state.lastFolder) await Explorer.openFolder(App.state.lastFolder);
   else await Chat.openForFolder();
 
+  Phone.init();
+
   // Check which AIs are connected (runs the official tools briefly).
   await Accounts.refresh();
   const anyReady = Object.values(App.accStatus).some(s => s && s.installed && s.signedIn);

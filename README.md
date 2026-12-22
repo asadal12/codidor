@@ -8,13 +8,15 @@ Codidor fixes that for me. It's a small code editor for Windows where all three 
 
 ## Download
 
-**Windows:** get `Codidor-Setup-0.10.0.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
+**Windows:** get `Codidor-Setup-0.15.0.exe` from the [Releases page](https://github.com/asadal12/codidor/releases/latest) and run it. It installs just for your user, so you don't need admin rights.
 
 The installer isn't code-signed yet, so Windows will probably show "Windows protected your PC". Click **More info** and then **Run anyway**.
 
 **Mac:** get the `.dmg` for your Mac from the same page (`arm64` for Apple silicon, `x64` for Intel) and drag Codidor to Applications. The app isn't signed or notarized, so macOS may say it can't be opened. Right-click it, choose **Open**, or run `xattr -cr /Applications/Codidor.app` once in the Terminal. The Mac build is new and I haven't been able to test it on a real Mac yet.
 
-**Linux:** get `Codidor-0.10.0-linux-x86_64.AppImage` from the same page, make it executable (`chmod +x Codidor-*.AppImage`) and start it. If it asks for FUSE, install `libfuse2` (on Ubuntu 24.04 and newer: `libfuse2t64`) or start it with `--appimage-extract-and-run`. The Linux build is new and not tested much yet.
+**Linux:** get `Codidor-0.15.0-linux-x86_64.AppImage` from the same page, make it executable (`chmod +x Codidor-*.AppImage`) and start it. If it asks for FUSE, install `libfuse2` (on Ubuntu 24.04 and newer: `libfuse2t64`) or start it with `--appimage-extract-and-run`. The Linux build is new and not tested much yet.
+
+**Android:** you don't need an app to use Codidor on your phone, the browser is enough (see [On your phone](#whats-in-it)). If you prefer an app, get `Codidor-Android-0.15.0.apk` from the same page and open it on your phone. Android asks you to allow the install. The app needs Codidor on your PC.
 
 ## Getting started
 
@@ -81,6 +83,12 @@ You can see every file it reads or edits and every command it runs while it work
 
 **Connectors (MCP servers).** Connectors let your AIs use other things, like GitHub or a browser. Pick a ready one, or paste whatever the connector's website shows: an address, a command, a `claude mcp add` line or a block of code. Codidor checks right away whether it works and shows what it can do. You add it once and choose which AIs may use it. Connectors you already have in Claude Code, Codex or Antigravity can be shared with the other AIs in one click. For Gemini, Codidor keeps them in Antigravity's MCP config and never touches your own entries.
 
+**On your phone.** Click the phone icon at the bottom left, choose **From anywhere** or **Only at home** (same Wi-Fi), and scan the code with your phone's camera. You can chat, switch AIs, send photos and files and look at your project files. The work happens on your PC, so it has to be on with Codidor open. You scan once, also after a restart.
+
+- It's off until you turn it on. Whoever has the code can use your AIs and open your projects, so don't share it. **Disconnect all phones** makes a new code.
+- *From anywhere* goes over a small service I run on Cloudflare (`relay/`). It passes on messages that are encrypted between your phone and your PC and stores nothing. In the browser, the page itself also comes from there, so you have to trust it; the Android app brings its own page.
+- *Only at home* isn't encrypted, so use it only in a Wi-Fi you trust.
+
 **Usage.** It shows how much of each plan you've used, when the limits reset, and which AI did how much work over the last two weeks.
 
 <img src="docs/screenshots/usage.png" alt="Usage view" width="360">
@@ -109,7 +117,9 @@ npm run dist:mac     # build the .dmg (on a Mac)
 npm test             # run the tests
 ```
 
-The code is in `src/`. `main.js` is the app window, `core/` handles the AIs and the shared conversation, and `renderer/` is the interface.
+The code is in `src/`. `main.js` is the app window, `core/` handles the AIs and the shared conversation, and `renderer/` is the interface. `codidor-android/` is the phone page and the Android app, and `relay/` is the service for *From anywhere*. To run your own service: `cd relay`, `npx wrangler deploy`, and put its address into `src/core/relay.js`.
+
+**Making a release:** raise the version in `package.json`, push, then push a tag like `v0.15.0`. GitHub makes the release and attaches the Windows, Mac, Linux and Android apps.
 
 ## Plans
 

@@ -15,6 +15,7 @@ const agents = require('./core/agents');
 const connect = require('./core/connect');
 const usage = require('./core/usage');
 const projects = require('./core/projects');
+const bridge = require('./core/bridge');
 const changes = require('./core/changes');
 
 let pty = null;
@@ -47,9 +48,14 @@ function folderFromArgv(argv) {
   return null;
 }
 const send = (ch, payload) => { if (win && !win.isDestroyed()) win.webContents.send(ch, payload); };
+const emitAiEvent = (sessionId, ev) => {
+  send('ai:event', { sessionId, ev });
+  bridge.broadcast('ai:event', { sessionId, ev });
+};
 
 function maskConfig(cfg) {
   const c = JSON.parse(JSON.stringify(cfg));
+  delete c.remote;
   for (const p of c.providers) { p.hasKey = !!p.apiKey; if (p.apiKey) p.apiKey = MASK + p.apiKey.slice(-4); }
   return c;
 }
@@ -211,7 +217,11 @@ ipcMain.handle('ai:saveConfig', (_e, body) => {
     if (typeof p.apiKey === 'string' && p.apiKey.startsWith(MASK)) p.apiKey = prev ? prev.apiKey : '';
     if (p.type === 'cli' && !Array.isArray(p.args)) p.args = [];
   }
-  const cfg = Object.assign({}, old, {
+  const kept = {};
+  for (const k of ['proactiveHandoff', 'roundTable', 'reuseSessions']) if (typeof body[k] === 'boolean') kept[k] = body[k];
+  for (const [k, min, max] of [['handoffRemainingPercent', 1, 20], ['teamRounds', 1, 5]]) if (Number.isFinite(body[k])) kept[k] = Math.min(max, Math.max(min, body[k]));
+  if (['compact', 'full'].includes(body.handoffContext)) kept.handoffContext = body.handoffContext;
+  const cfg = Object.assign({}, old, kept, {
     autoSwitch: !!body.autoSwitch,
     cooldownMinutes: Math.max(1, Number(body.cooldownMinutes) || 60),
     defaultProvider: ids.has(body.defaultProvider) ? body.defaultProvider : body.providers[0] && body.providers[0].id,
@@ -223,9 +233,9 @@ ipcMain.handle('ai:saveConfig', (_e, body) => {
   store.saveConfig(cfg);
   return maskConfig(cfg);
 });
-ipcMain.handle('ai:resetConfig', () => { const { defaultConfig } = require('./core/defaults'); const d = defaultConfig(); store.saveConfig(d); return maskConfig(d); });
+ipcMain.handle('ai:resetConfig', () => { const { defaultConfig } = require('./core/defaults'); const d = defaultConfig(); d.remote = store.loadConfig().remote; store.saveConfig(d); return maskConfig(d); });
 ipcMain.handle('ai:clearCooldowns', () => { engine.clearCooldowns(); return {}; });
-ipcMain.handle('ai:send', (_e, args) => engine.send(args, ev => send('ai:event', { sessionId: args.sessionId, ev })).catch(e => { throw new Error(e.message); }));
+ipcMain.handle('ai:send', (_e, args) => engine.send(args, ev => emitAiEvent(args.sessionId, ev)).catch(e => { throw new Error(e.message); }));
 ipcMain.handle('ai:handoff', (_e, id, request) => engine.handoff(id, request));
 ipcMain.handle('attachments:add', (_e, id, files) => attachments.add(id, files));
 ipcMain.handle('attachments:pick', async (_e, id) => {
@@ -289,6 +299,10 @@ ipcMain.handle('dialog:openFiles', async (_e, defaultPath) => {
   return r.canceled ? [] : r.filePaths;
 });
 ipcMain.handle('usage:get', () => usage.get(store.loadConfig()));
+ipcMain.handle('bridge:status', () => bridge.status());
+ipcMain.handle('bridge:setMode', (_e, mode) => bridge.setMode(mode));
+ipcMain.handle('bridge:newCode', () => bridge.newCode());
+ipcMain.handle('bridge:qr', (_e, text) => bridge.qrSvg(text));
 
 // ---------- agents ----------
 // ---------- MCP servers and plugins ----------
@@ -361,6 +375,13 @@ app.whenReady().then(async () => {
   mcp.init(store.dataDir());
   plugins.init(store.dataDir(), plat);
   agents.setExternal(() => plugins.agents());
+  await bridge.init({
+    store, engine, attachments, accounts, models, agents, usage, projects, plugins, search,
+    emitAiEvent,
+    onStatus: st => send('bridge:status', st),
+    version: app.getVersion(),
+    webRoot: path.join(APP_ROOT, 'codidor-android', 'www')
+  });
   try { let t = null; fs.watch(agents.globalDir(), () => { clearTimeout(t); t = setTimeout(() => send('agents:changed'), 300); }); } catch (_) {}
   await plat.refreshPath();
   protocol.handle('codidor', req => {
@@ -383,4 +404,4 @@ app.whenReady().then(async () => {
   const folder = folderFromArgv(process.argv);
   if (folder) win.webContents.once('did-finish-load', () => send('app:openFolder', folder));
 });
-app.on('window-all-closed', () => { killAllPty(); app.quit(); });
+app.on('window-all-closed', () => { bridge.stop().catch(() => {}); killAllPty(); app.quit(); });

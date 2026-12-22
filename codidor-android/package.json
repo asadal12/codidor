@@ -1,0 +1,22 @@
+{
+  "name": "codidor-android",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Android companion app for Codidor — control Claude, ChatGPT and Gemini on your PC from your phone.",
+  "scripts": {
+    "cap:sync": "cap sync android",
+    "cap:copy": "cap copy android",
+    "cap:open": "cap open android",
+    "build:apk": "cd android && gradlew assembleDebug",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.2.0",
+    "@capacitor/app": "^7.0.1",
+    "@capacitor/core": "^7.2.0",
+    "@capacitor/status-bar": "^7.0.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.2.0"
+  }
+}

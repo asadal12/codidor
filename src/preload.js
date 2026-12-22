@@ -36,6 +36,7 @@ contextBridge.exposeInMainWorld('codi', {
     importFiles: inv('agents:import'), detectClaude: inv('agents:detectClaude'), importClaude: inv('agents:importClaude'), design: inv('agents:design'), draft: inv('agents:draft'), onChanged: on('agents:changed') },
   usage: { get: inv('usage:get') },
   projects: { list: inv('projects:list'), save: inv('projects:save'), remove: inv('projects:remove'), touch: inv('projects:touch'), createFolder: inv('projects:createFolder'), context: inv('projects:context') },
+  bridge: { status: inv('bridge:status'), setMode: inv('bridge:setMode'), newCode: inv('bridge:newCode'), qr: inv('bridge:qr'), onStatus: on('bridge:status') },
   openFilesDialog: inv('dialog:openFiles'),
   openExternal: inv('app:openExternal'),
   homeDir: inv('app:homeDir'),

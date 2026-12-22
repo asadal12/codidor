@@ -37,6 +37,7 @@ const Settings = (() => {
       el('label', { class: 'row' }, 'Default AI for new chats', defSel),
       el('label', { class: 'row' }, 'Default permission in a folder', modeSel),
       el('button', { onclick: async () => { App.cooldowns = await C.ai.clearCooldowns(); Chat.renderProviders(); toast('All AIs marked available again.'); } }, 'Reset “out of usage” marks')));
+    body.append(el('section', { class: 'card' }, el('h3', {}, 'Phone'), el('div', { class: 'row' }, el('span', { class: 'grow' }, 'Chat with your AIs from your phone.'), el('button', { onclick: () => Phone.open() }, 'Set up'))));
     body.append(el('p', { class: 'muted' }, 'AIs are tried top to bottom when switching. Subscription AIs use the company\'s official app signed in with your account (connect them under AI accounts). API AIs use a key and are billed per use; they can chat but not edit files.'));
     draft.order.forEach((id, idx) => { const p = draft.providers.find(x => x.id === id); if (p) body.append(card(p, idx)); });
     body.append(el('button', { onclick: add }, '+ Add an AI (API key or custom command)'));

@@ -1,0 +1,20 @@
+{
+  "appId": "app.codidor.android",
+  "appName": "Codidor",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  },
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#1B1E29"
+  },
+  "plugins": {
+    "StatusBar": {
+      "overlaysWebView": false,
+      "style": "DARK",
+      "backgroundColor": "#171A23"
+    }
+  }
+}

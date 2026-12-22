@@ -1,0 +1,99 @@
+# Builds the Android app (.apk) and attaches it to a GitHub release.
+#
+# - Push a version tag (see release.yml) or publish a release on GitHub: the .apk is built and attached automatically.
+# - Already published one? Actions > "Android app" > Run workflow, type the tag.
+# - Every push to main that touches the phone app also builds it, to check that the build still works.
+#
+# Signing: Android only installs an update that has the same signature. Put your own key into the repository secrets
+# ANDROID_KEYSTORE_BASE64 (the .jks file as base64) and ANDROID_KEYSTORE_PASSWORD (the key inside is called "codidor").
+# Without them every build gets a throwaway test signature, and an older app has to be uninstalled before an update.
+name: Android app
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release to attach the .apk to
+        required: true
+        default: v0.15.0
+  push:
+    branches: [main]
+    paths:
+      - 'codidor-android/**'
+      - 'package.json'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag || github.ref }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: codidor-android/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Install dependencies
+        working-directory: codidor-android
+        run: npm ci
+
+      - name: Run the tests
+        working-directory: codidor-android
+        run: npm test
+
+      - name: Copy the phone page into the app
+        working-directory: codidor-android
+        run: npx cap sync android
+
+      - name: Build the app
+        working-directory: codidor-android/android
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          VERSION=$(node -p "require('../../package.json').version")
+          if [ -n "$KEYSTORE" ]; then
+            export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/codidor.jks"
+            echo "$KEYSTORE" | base64 -d > "$ANDROID_KEYSTORE_FILE"
+            ./gradlew assembleRelease
+            APK=app/build/outputs/apk/release/app-release.apk
+          else
+            echo "::warning::No signing key in the repository secrets, so this app has a throwaway test signature."
+            ./gradlew assembleDebug
+            APK=app/build/outputs/apk/debug/app-debug.apk
+          fi
+          cp "$APK" "$GITHUB_WORKSPACE/Codidor-Android-$VERSION.apk"
+          ls -lh "$GITHUB_WORKSPACE"/*.apk
+
+      - name: Keep the .apk with this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: Codidor-Android
+          path: Codidor-Android-*.apk
+
+      - name: Attach it to the release
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" Codidor-Android-*.apk --clobber --repo "$GITHUB_REPOSITORY"

@@ -1,0 +1,9 @@
+{
+  "name": "Codidor",
+  "short_name": "Codidor",
+  "description": "Android companion for Codidor — Claude, ChatGPT and Gemini in one shared conversation.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1B1E29",
+  "theme_color": "#171A23"
+}

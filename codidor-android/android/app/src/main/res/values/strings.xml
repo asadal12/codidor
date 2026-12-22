@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Codidor</string>
+    <string name="title_activity_main">Codidor</string>
+    <string name="package_name">app.codidor.android</string>
+    <string name="custom_url_scheme">app.codidor.android</string>
+</resources>

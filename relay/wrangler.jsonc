@@ -1,0 +1,12 @@
+{
+  // The fixed address for "From anywhere". Deploy with: npx wrangler deploy
+  "name": "codidor",
+  "main": "worker.js",
+  "compatibility_date": "2026-06-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // The phone page. Cloudflare serves these files itself, so they don't count as requests.
+  "assets": { "directory": "../codidor-android/www", "binding": "ASSETS" },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }]
+}

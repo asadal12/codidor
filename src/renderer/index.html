@@ -36,6 +36,7 @@
     <button data-view="accounts" class="act" title="AI accounts"><span data-icon="plug"></span><i id="accBadge" class="badge-dot hidden"></i></button>
     <div class="spacer"></div>
     <button id="actChat" class="act" title="AI chat (Ctrl+L)"><span data-icon="spark"></span></button>
+    <button id="actPhone" class="act" title="Use on your phone" aria-label="Use on your phone"><span data-icon="phone"></span></button>
     <button id="actSettings" class="act" title="Settings (Ctrl+,)"><span data-icon="gear"></span></button>
   </nav>
 
@@ -215,7 +216,7 @@
   </aside>
 </div>
 <footer id="status">
-  <span id="stFolder"></span><span id="stAI"></span><div class="spacer"></div><span id="stMsg"></span><span id="stPos"></span><span id="stLang"></span>
+  <span id="stFolder"></span><span id="stAI"></span><button id="stPhone" class="hidden" title="Use Codidor on your phone"></button><div class="spacer"></div><span id="stMsg"></span><span id="stPos"></span><span id="stLang"></span>
 </footer>
 
 <div id="ctxMenu" class="menu hidden"></div>
@@ -241,6 +242,7 @@
 <script src="agents.js"></script>
 <script src="usage.js"></script>
 <script src="projects.js"></script>
+<script src="phone.js"></script>
 <script src="settings.js"></script>
 <script src="kit.js"></script>
 <script src="../../node_modules/monaco-editor/min/vs/loader.js"></script>
