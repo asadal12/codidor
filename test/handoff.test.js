@@ -27,7 +27,7 @@ function setup(opts = {}) {
   const cfg = { ...require('../src/core/defaults').defaultConfig(), providers: [
     { id: 'a', name: 'Alpha', type: 'openai', model: 'model-a', enabled: true, maxContextChars: 200000 },
     { id: 'b', name: 'Beta', type: 'openai', model: 'model-b', enabled: true, maxContextChars: 200000 }
-  ], order: ['a', 'b'], defaultProvider: 'a', ...opts };
+  ], order: ['a', 'b'], defaultProvider: 'a', summaryFromTokens: 0, roundTable: false, ...opts }; // 0 = write a summary even for a tiny test chat
   store.saveConfig(cfg); calls = []; summariesFail = false; usage.liveFor = async () => null;
   behavior = async () => ({ text: 'Finished', model: 'model-a' });
   return store.createSession(null, 'a');
@@ -46,7 +46,7 @@ test('live manual handoff preserves partial work, summarizes and continues witho
   const s = setup(); let requested = false; const events = [];
   behavior = async (p, ctx, opts) => {
     if (p.id === 'a') { opts.onDelta('Cart written. Tests still running.'); opts.onActivity({ tool: 'Edit', detail: 'cart.js' }); queueMicrotask(() => { requested = engine.handoff(s.id, { providerId: 'b', contextMode: 'compact' }); }); return pending(opts.signal); }
-    assert.match(ctx.transcript, /Task: build a shop/); assert.doesNotMatch(ctx.transcript, /Cart written\. Tests still running\./);
+    assert.match(ctx.transcript, /Task: build a shop[\s\S]*The last reply before this handoff, by Alpha:\nCart written\. Tests still running\./); assert.equal(ctx.transcript.split('Cart written').length, 2);
     return { text: 'Tests passed.', model: 'model-b' };
   };
   const out = await start(s, {}, e => events.push(e));
@@ -252,4 +252,106 @@ test('the request for a summary never tells the AI to answer the chat', async ()
     const r = await actual.runProvider({ id: 'x', name: 'X', type: 'cli', command: process.execPath, args: [tool, '{instruction}'], promptMode }, c, { mode: 'ask', cwd: dir, scratchDir: dir });
     assert.match(r.text, /Write the handoff described/); assert.doesNotMatch(r.text, /Reply only|Continue the shared/); assert.equal(/standard input/.test(r.text), promptMode === 'stdin');
   }
+});
+
+// Saving tokens: a summary only when it is worth it, nothing paid for twice, nothing the user said lost.
+const summaries = () => calls.filter(c => /^You summarize/.test(c.ctx.system)), answers = () => calls.filter(c => !/^You summarize/.test(c.ctx.system));
+const fill = (s, n, size = 2000, id = 'a') => { for (let i = 0; i < n; i++) s.messages.push({ id: store.newId(), role: 'user', content: 'Question ' + i }, { id: store.newId(), role: 'assistant', content: 'Answer ' + i + ' ' + 'x'.repeat(size), providerId: id, providerName: id === 'a' ? 'Alpha' : 'Beta' }); store.saveSession(s); };
+const cli = (...ids) => { require('../src/core/plugins').skillsText = () => ''; const cfg = store.loadConfig(); for (const p of cfg.providers) if (ids.includes(p.id)) Object.assign(p, { type: 'cli', resumeArgs: ['--resume', '{sid}'] }); store.saveConfig(cfg); };
+
+test('a short chat is handed over whole, without paying for a summary', async () => {
+  const s = setup({ summaryFromTokens: 6000 }); fill(s, 3);
+  const out = await start(s, { providerId: 'b', content: 'Go on' });
+  assert.equal(summaries().length, 0); for (let i = 0; i < 3; i++) assert.ok(calls[0].ctx.transcript.includes('Answer ' + i + ' ' + 'x'.repeat(2000)));
+  assert.equal(out.messages.at(-1).ctx.compact, false);
+});
+test('a long new message alone is no reason for a summary', async () => {
+  const s = setup({ summaryFromTokens: 6000 }); fill(s, 2); await start(s, { providerId: 'b', content: 'Explain ' + 'y'.repeat(60000) }); assert.equal(summaries().length, 0);
+});
+test('a long chat gets one summary, and the next messages reuse it', async () => {
+  const s = setup({ summaryFromTokens: 6000 }); summaryText = '## Task\nBuild a shop, 14 days.'; fill(s, 20);
+  try {
+    for (let i = 0; i < 4; i++) { const out = await start(s, { providerId: 'b', content: 'Next ' + i }); assert.ok(out.messages.at(-1).ctx.compact); }
+    assert.equal(summaries().length, 1); const last = calls.at(-1).ctx.transcript;
+    assert.match(last, /14 days/); assert.match(last, /The last reply before this handoff, by Alpha:\nAnswer 19/); for (let i = 0; i < 4; i++) assert.ok(last.includes('Next ' + i)); assert.doesNotMatch(last, /Answer 5 /);
+  } finally { summaryText = ''; }
+});
+test('a second summary updates the first one instead of reading everything again', async () => {
+  const s = setup({ summaryFromTokens: 6000 }); s.messages.push({ id: store.newId(), role: 'user', content: 'Refunds only for 14 days.' }); fill(s, 20);
+  summaryText = '## Task\nFIRST_SUMMARY';
+  try {
+    await start(s, { providerId: 'b', content: 'Go on' }); const again = store.getSession(s.id); again.messages.push({ id: store.newId(), role: 'user', content: 'Discount is 5 percent.' }); fill(again, 15, 2000, 'b');
+    summaryText = '## Task\nSECOND_SUMMARY'; await start(again, { providerId: 'a', content: 'Go on' });
+    const [first, second] = summaries().map(c => c.ctx.transcript); assert.equal(summaries().length, 2);
+    assert.match(second, /FIRST_SUMMARY/); assert.match(second, /Update it: carry over/); assert.match(second, /Refunds only for 14 days\./); assert.match(second, /Discount is 5 percent\./);
+    assert.equal(second.split('Answer 0 ').length, 2, 'only the new replies'); assert.ok(first.length > 10000);
+    assert.match(calls.at(-1).ctx.transcript, /SECOND_SUMMARY/); assert.doesNotMatch(calls.at(-1).ctx.transcript, /FIRST_SUMMARY/);
+  } finally { summaryText = ''; }
+});
+test('recorded notes are not treated as a finished summary: the next one reads the chat again', () => {
+  const s = longChat(); s.handoff = { text: 'NOTES', afterId: s.messages.at(-1).id, generated: false }; assert.match(handoffs.source(s), /OLD_REPLY/);
+  s.handoff.generated = true; assert.doesNotMatch(handoffs.source(s), /OLD_REPLY/); for (let i = 0; i < 40; i++) assert.ok(handoffs.source(s).includes('- Side question ' + i + '\n') || i === 39);
+});
+test('an AI that ran out continues its own session later and only gets what is new', async () => {
+  const s = setup({ summaryFromTokens: 6000 }); cli('a'); fill(s, 5);
+  behavior = async (p, ctx, opts) => { if (p.id === 'a') { opts.onActivity({ tool: '_sid', sid: 'mine' }); opts.onDelta('Half done'); throw new actual.ProviderError('limit', 'Usage limit reached'); } return { text: 'BETA_DID_THE_REST' }; };
+  const out = await start(s); assert.equal(summaries().length, 0); assert.equal(out.seen.a.sid, 'mine'); assert.match(calls.at(-1).ctx.transcript, /Half done/);
+  engine.clearCooldowns(); behavior = async () => ({ text: 'Back', sid: 'mine', model: 'model-a' });
+  const back = await start(s, { content: 'Alpha again' }), t = calls.at(-1).ctx; assert.equal(t.resume, 'mine'); assert.ok(back.messages.at(-1).ctx.resumed);
+  assert.match(t.transcript, /BETA_DID_THE_REST/); assert.match(t.transcript, /Alpha again/); assert.doesNotMatch(t.transcript, /Answer 3/);
+});
+test('an AI that was skipped before it started keeps its session', async () => {
+  const s = setup({ summaryFromTokens: 6000 }); cli('a'); behavior = async p => ({ text: 'Answer of ' + p.id, sid: p.id === 'a' ? 'mine' : undefined, model: p.model }); await start(s);
+  usage.liveFor = async p => p.id === 'a' ? { windows: [{ usedPercent: 99 }] } : null; const out = await start(s, { content: 'More' });
+  assert.equal(out.messages.at(-1).providerId, 'b'); assert.equal(out.seen.a.sid, 'mine'); assert.equal(out.seen.a.lastId, out.messages.find(m => m.content === 'Answer of a').id);
+});
+test('an AI that failed for another reason does not keep its session', async () => {
+  const s = setup(); cli('a'); behavior = async (p, ctx, opts) => { if (p.id === 'a') { opts.onActivity({ tool: '_sid', sid: 'broken' }); throw new actual.ProviderError('error', 'Crashed'); } return { text: 'Ok' }; };
+  assert.equal((await start(s)).seen.a, undefined);
+});
+test('when much happened in between, a returning AI gets a summary of only that, with the files', async () => {
+  const s = setup({ summaryFromTokens: 6000 }); cli('a'); summaryText = '## Task\nWHAT_BETA_DID';
+  try {
+    behavior = async () => ({ text: 'First', sid: 'mine', model: 'model-a' }); const one = await start(s); const [file] = attachments.add(s.id, [{ name: 'rules.md', bytes: Buffer.from('KEYBOARD_RULES') }]);
+    one.messages.push({ id: store.newId(), role: 'user', content: 'Look', attachments: [file] }); fill(one, 20, 2000, 'b');
+    await start(one, { content: 'Alpha again' }); const t = calls.at(-1).ctx; assert.equal(t.resume, 'mine'); assert.equal(summaries().length, 1);
+    assert.match(t.transcript, /Other assistants worked/); assert.match(t.transcript, /WHAT_BETA_DID/); assert.match(t.transcript, /KEYBOARD_RULES/); assert.match(t.transcript, /Alpha again/); assert.doesNotMatch(t.transcript, /Answer 5 /); assert.ok(t.chars < 6000, String(t.chars));
+  } finally { summaryText = ''; }
+});
+test('no summary is asked from an AI that just ran out', async () => {
+  const s = setup({ summaryFromTokens: 6000 }); fill(s, 20); behavior = async p => { if (p.id === 'a') throw new actual.ProviderError('limit', 'Usage limit reached'); return { text: 'Ok' }; };
+  cli(); const cfg = store.loadConfig(); s.messages.forEach(m => { if (m.providerId) m.providerId = 'a'; }); store.saveSession(s); store.saveConfig(cfg);
+  s.handoff = null; const out = await start(s, { contextMode: 'full' }); assert.equal(summaries().length, 0); assert.equal(out.messages.at(-1).providerId, 'b');
+});
+test('compact drops old thinking and steps, but nothing that was said, changed or tested', async () => {
+  const reply = (n, more) => ({ id: store.newId(), role: 'assistant', content: 'REPLY_' + n, providerId: 'a', thoughts: 'THOUGHT_' + n, activity: [{ tool: 'Read', detail: 'read' + n }, { tool: 'Edit', detail: 'edit' + n }, { tool: 'Run', detail: 'npm test ' + n }], ...more });
+  const s = setup({ summaryFromTokens: 6000 }); for (let i = 0; i < 4; i++) s.messages.push({ id: store.newId(), role: 'user', content: 'ASK_' + i }, reply(i)); store.saveSession(s);
+  const kept = JSON.stringify(s.messages); await start(s, { providerId: 'b', content: 'Go on' }); let t = calls.at(-1).ctx.transcript;
+  for (let i = 0; i < 4; i++) for (const x of ['ASK_', 'REPLY_', 'edited edit', 'ran npm test ']) assert.ok(t.includes(x + i), x + i);
+  assert.match(t, /THOUGHT_3/); assert.doesNotMatch(t, /THOUGHT_[012]/); assert.match(t, /read read2/); assert.doesNotMatch(t, /read read[01]/);
+  assert.equal(JSON.stringify(store.getSession(s.id).messages.slice(0, 8)), kept, 'the saved chat is not touched');
+  await start(s, { providerId: 'b', content: 'Go on', contextMode: 'full' }); t = calls.at(-1).ctx.transcript; assert.match(t, /THOUGHT_0/); assert.match(t, /read read0/);
+});
+test('a small context window gets a summary earlier', async () => {
+  const s = setup({ summaryFromTokens: 6000 }), cfg = store.loadConfig(); cfg.providers[1].maxContextChars = 12000; store.saveConfig(cfg); fill(s, 4); await start(s, { providerId: 'b', content: 'Go on' }); assert.equal(summaries().length, 1);
+});
+test('"Compact chat" asks once, not for a summary of a summary', async () => {
+  const s = setup({ summaryFromTokens: 6000 }); fill(s, 20); behavior = async () => ({ text: 'WHOLE_SUMMARY' }); await engine.compact(s.id); assert.equal(calls.length, 1); assert.match(calls[0].ctx.transcript, /Answer 5 /);
+  behavior = async () => ({ text: 'Ok' }); await start(s, { providerId: 'b', content: 'Go on' }); assert.equal(calls.length, 2); assert.match(calls[1].ctx.transcript, /WHOLE_SUMMARY/); assert.doesNotMatch(calls[1].ctx.transcript, /Answer 5 /);
+});
+test('a chat is still saved when Windows locks the file for a moment', () => {
+  const s = setup(), real = fs.renameSync; let n = 0; s.title = 'Saved';
+  try {
+    fs.renameSync = (...a) => { if (n++ < 3) throw Object.assign(new Error('locked'), { code: 'EPERM' }); return real(...a); }; store.saveSession(s); assert.equal(n, 4);
+    fs.renameSync = () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); }; assert.throws(() => store.saveSession(s), /full/);
+  } finally { fs.renameSync = real; }
+  assert.equal(store.getSession(s.id).title, 'Saved');
+});
+test('Full chat never pays for a summary, also when it switches halfway', async () => {
+  const s = setup(); fill(s, 5); behavior = async (p, ctx, opts) => { if (p.id === 'b') return { text: 'Ok' }; opts.onDelta('Half'); queueMicrotask(() => engine.handoff(s.id, { providerId: 'b', contextMode: 'full' })); return pending(opts.signal); };
+  const out = await start(s, { contextMode: 'full' }); assert.equal(summaries().length, 0); assert.equal(out.messages.at(-1).content, 'Ok'); assert.match(calls.at(-1).ctx.transcript, /Answer 0 /);
+});
+test('an AI stopped before it did anything is not trusted to know the chat', async () => {
+  const s = setup({ summaryFromTokens: 6000 }); cli('a'); behavior = async (p, ctx, opts) => { if (p.id === 'a') { opts.onActivity({ tool: '_sid', sid: 'empty' }); throw new actual.ProviderError('limit', 'Usage limit reached'); } return { text: 'Ok' }; };
+  assert.equal((await start(s)).seen.a, undefined);
 });

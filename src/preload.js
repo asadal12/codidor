@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld('codi', {
   },
   ai: {
     state: inv('ai:state'), saveConfig: inv('ai:saveConfig'), resetConfig: inv('ai:resetConfig'), clearCooldowns: inv('ai:clearCooldowns'),
-    handoff: inv('ai:handoff'), send: inv('ai:send'), models: inv('ai:models'), cancel: inv('ai:cancel'), compact: inv('ai:compact'), test: inv('ai:test'), onEvent: on('ai:event')
+    handoff: inv('ai:handoff'), skipTable: inv('ai:skipTable'), send: inv('ai:send'), models: inv('ai:models'), cancel: inv('ai:cancel'), compact: inv('ai:compact'), test: inv('ai:test'), onEvent: on('ai:event')
   },
   mcp: { list: inv('mcp:list'), save: inv('mcp:save'), remove: inv('mcp:remove'), meta: inv('mcp:meta'), test: inv('mcp:test'), parse: inv('mcp:parse'), scan: inv('mcp:scan'), import: inv('mcp:import') },
   plugins: { state: inv('plugins:state'), catalog: inv('plugins:catalog'), addMarketplace: inv('plugins:addMarketplace'), updateMarketplace: inv('plugins:updateMarketplace'), removeMarketplace: inv('plugins:removeMarketplace'),

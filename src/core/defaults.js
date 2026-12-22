@@ -18,6 +18,8 @@ function defaultConfig() {
     proactiveHandoff: true,
     handoffRemainingPercent: 2,
     handoffContext: 'compact',
+    roundTable: true,        // the other AIs check a summary before it is used. Better, but costs extra
+    summaryFromTokens: 6000, // compact handoff: only write a summary when more than this is new. Below that it costs more than it saves
     cooldownMinutes: 60,
     reuseSessions: true,   // an AI that answers again only gets what is new since its last reply
     teamRounds: 3,         // how many rounds team agents may talk to each other (1 = no discussion)

@@ -6,6 +6,7 @@ const store = require('./store');
 const crypto = require('crypto');
 const handoffs = require('./handoff');
 const attachments = require('./attachments');
+const roundtable = require('./roundtable');
 const mcp = require('./mcp');
 const plugins = require('./plugins');
 const { runProvider, buildContext, buildDelta, systemText, usable, ProviderError } = require('./providers');
@@ -122,26 +123,70 @@ function handoff(sessionId, request) {
   return true;
 }
 
-async function checkpoint(session, p, reason, signal, emit) {
+/** From how many new characters a summary is worth it for this AI. A small context window needs one earlier. */
+const summaryFrom = (cfg, p) => Math.min((Number.isFinite(cfg.summaryFromTokens) ? cfg.summaryFromTokens : 6000) * 4, (Number(p && p.maxContextChars) || 300000) / 3);
+
+/**
+ * Make sure the next AI doesn't have to read much more than a checkpoint. In a short chat, or shortly after the last
+ * checkpoint, the messages themselves are cheaper than a summary and lose nothing.
+ * ask: false = the AI can't answer anyway (no usage left, not signed in), so use the recorded notes right away.
+ */
+const tables = new Map();
+/** The user doesn't want to wait for the round table: use the summary as it is. */
+function skipTable(sessionId) { const ac = tables.get(sessionId); if (ac) ac.abort(); return !!ac; }
+/** Who checks the summary: first the AI that continues, then the others in the user's order. */
+function checkersFor(cfg, writer, next) {
+  const can = p => p && p.enabled && p.id !== writer.id && !isCooling(p.id) && (p.type === 'cli' || p.model);
+  return [...new Set([next && next.id, ...cfg.order])].map(id => providerById(cfg, id)).filter(can).slice(0, roundtable.MAX_CHECKERS);
+}
+/** One question outside the chat. Runs in its own folder, so it can't disturb the AI's saved session or read the project. */
+async function side(session, p, signal, { system, prompt, instruction, ms }) {
+  const ac = new AbortController(), stop = () => ac.abort(), timer = setTimeout(stop, ms), dir = store.scratch(`${session.id}-table-${p.id}`);
+  signal.addEventListener('abort', stop, { once: true }); if (signal.aborted) stop();
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+    const c = { system, messages: [{ role: 'user', content: prompt }], transcript: prompt, chars: prompt.length, instruction, toolArgs: isClaudeCode(p) ? ['--tools', ''] : [] };
+    // Checking a page of text doesn't need long thinking.
+    const r = await runOne(isClaudeCode(p) || isCodex(p) ? { ...p, effort: 'low' } : p, c, { signal: ac.signal, mode: 'ask', cwd: dir, scratchDir: dir }, null);
+    return { text: r.text, tokens: count(p, r, prompt.length) };
+  } finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
+}
+/** Tokens of a side question, as reported by the AI or estimated from the text. Also counted in the usage view. */
+function count(p, r, chars) {
+  usage.record({ providerId: p.id, model: r.model, inChars: chars, outChars: r.text.length, ok: true, tokens: r.usage });
+  return r.usage && (r.usage.in || r.usage.out) ? (r.usage.in || 0) + (r.usage.out || 0) : Math.round((chars + r.text.length) / 4);
+}
+
+async function checkpoint(session, p, reason, signal, emit, { from, ask = true, next = null }) {
   const last = [...session.messages].reverse().find(m => m.role === 'assistant' && !m.error);
-  if (!last) return;
-  if (session.handoff && session.handoff.afterId === last.id) return;
-  let text = handoffs.fallback(session, reason), generated = false;
-  emit({ type: 'info', text: 'Saving task, progress, files, decisions and remaining work for the next model.' });
+  if (!last || handoffs.pending(session) <= from) return;
+  let text = handoffs.fallback(session, reason), generated = false, table, why = '', tokens = 0;
+  const cfg = store.loadConfig(), checkers = ask && cfg.roundTable !== false ? checkersFor(cfg, p, next) : [];
+  if (checkers.length) emit({ type: 'table', table: { phase: 'draft', changes: [], members: [{ id: p.id, name: p.name, color: p.color, role: 'writer', state: 'working' }, ...checkers.map(c => ({ id: c.id, name: c.name, color: c.color, role: 'checker', state: 'waiting' }))] } });
+  else emit({ type: 'info', text: 'Saving the task, decisions and remaining work for the next AI.' });
   const ac = new AbortController();
   const stop = () => ac.abort();
   signal.addEventListener('abort', stop, { once: true });
   const timer = setTimeout(stop, SUMMARY_MS);
   try {
     if (signal.aborted) throw new Error('Stopped');
-    const prompt = handoffs.summaryPrompt(session);
+    if (!ask) throw new Error('No answer possible');
+    const prompt = handoffs.summaryPrompt(session) + (checkers.length ? roundtable.WHY : '');
     const c = { system: 'You summarize recorded work for a model handoff. Do not use any tools.', messages: [{ role: 'user', content: prompt }], transcript: prompt, chars: prompt.length, instruction: handoffs.INSTRUCTION };
     if (isClaudeCode(p)) c.toolArgs = ['--tools', ''];
     const r = await runOne(p, c, { signal: ac.signal, mode: 'ask', cwd: session.folder || store.scratch(session.id), scratchDir: store.scratch(session.id) }, null);
-    if (handoffs.isSummary(r.text)) { text = r.text.slice(0, 12000); generated = true; }
+    tokens = count(p, r, prompt.length);
+    if (handoffs.isSummary(r.text)) { const s = checkers.length ? roundtable.split(r.text) : { text: r.text, why: '' }; text = s.text.slice(0, 12000); why = s.why; generated = true; }
   } catch (_) { /* A hard limit, an offline AI or a refusal still leaves a useful recorded checkpoint. */ }
   finally { clearTimeout(timer); signal.removeEventListener('abort', stop); }
-  session.handoff = { text, afterId: last.id, at: Date.now(), providerId: p.id, reason, generated };
+  if (generated && checkers.length && !signal.aborted) {
+    const own = new AbortController(), end = () => own.abort(); signal.addEventListener('abort', end, { once: true }); tables.set(session.id, own);
+    try {
+      ({ text, table } = await roundtable.hold({ draft: text, why, writer: p, checkers, tokens, facts: handoffs.facts(session), signal: own.signal, writerCanVote: !isCooling(p.id),
+        ask: (ai, q) => side(session, ai, own.signal, q), show: t => emit({ type: 'table', table: t }) }));
+    } finally { signal.removeEventListener('abort', end); tables.delete(session.id); }
+  }
+  session.handoff = { text, afterId: last.id, at: Date.now(), providerId: p.id, by: p.name, reason, generated, table, tokens: tokens || undefined };
   store.saveSession(session);
   emit({ type: 'handoff', checkpoint: session.handoff });
 }
@@ -163,7 +208,8 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
     for (const n of tx.notes) if (!noted.has(n)) { noted.add(n); emit({ type: 'info', text: n }); }
     const extraSystem = [ctxOpts.extraSystem, tx.system].filter(Boolean).join('\n\n');
     const sys = systemText(p, { folder, extraSystem });
-    const ac = new AbortController(); let transfer = null, ctx = null, full = 0, polling = false, quotaTimer = null;
+    const ac = new AbortController(); let transfer = null, ctx = null, full = 0, polling = false, quotaTimer = null, saved = null;
+    const known = (session.messages.filter(usable).at(-1) || {}).id;
     const stop = () => ac.abort(); signal.addEventListener('abort', stop, { once: true });
     const request = r => { if (!transfer && !signal.aborted) { transfer = r; ac.abort(); } };
     if (!ctxOpts.scratchKey) transfers.set(session.id, request);
@@ -185,35 +231,30 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
     };
     emit({ type: 'start', providerId: p.id, name: p.name, color: p.color });
     try {
-      const saved = seen && seen[key];
+      saved = seen && seen[key];
       const fresh = { ...ctxOpts, folder, extraSystem, sessionId: session.id, contextMode, extraUser: ctxOpts.extraUserFresh !== undefined ? ctxOpts.extraUserFresh : extraUser };
       const canResume = !freshRetry.has(p.id) && resumable(cfg, p, saved, sys, folder) && saved.model === part.model && saved.contextMode === contextMode;
       const previous = [...session.messages].reverse().find(m => m.role === 'assistant' && !m.error);
-      if (!canResume && previous && contextMode === 'compact' && !ctxOpts.scratchKey) {
-        const outgoing = providerById(cfg, previous.providerId) || p;
-        await checkpoint(session, { ...outgoing, model: previous.model || outgoing.model }, 'Continuing with compact context', signal, emit);
+      const news = !canResume ? null : ctxOpts.newMessages ? ctxOpts.newMessages(saved) : newSince(session, saved.lastId); let long = false;
+      if (previous && contextMode === 'compact' && !ctxOpts.scratchKey && !ctxOpts.noCheckpoint) {
+        const from = summaryFrom(cfg, p), outgoing = providerById(cfg, previous.providerId);
+        // An AI that continues its own session only needs a summary of what the others did, if that is long.
+        long = !!news && handoffs.pending({ messages: news }) > from;
+        if (!news || long) {
+          const writer = outgoing && outgoing.enabled && !isCooling(outgoing.id) ? { ...outgoing, model: previous.model || outgoing.model } : p;
+          await checkpoint(session, writer, 'Continuing with compact context', signal, emit, { from, next: p });
+        }
       }
-      if (canResume) {
-        const news = ctxOpts.newMessages ? ctxOpts.newMessages(saved) : newSince(session, saved.lastId);
-        if (news) ctx = { ...buildDelta(news, p, { ...fresh, extraUser }), resume: saved.sid };
-      }
+      if (news) ctx = { ...buildDelta(handoffs.view({ messages: news, handoff: long ? session.handoff : null }, contextMode).messages, p, { ...fresh, extraUser }), resume: saved.sid };
       const fullSession = { ...session, summary: null };
       // Full size is an estimate of transmitted text, not the provider's billed usage.
       full = buildContext(fullSession, { ...p, maxContextChars: Number.MAX_SAFE_INTEGER }, { ...fresh, contextMode: undefined }).chars;
       if (!ctx) ctx = buildContext(handoffs.view(session, contextMode), p, fresh);
-      if (contextMode === 'compact' && session.handoff && !ctx.resume) {
-        // Binary references and text files remain available even when old messages are summarized.
-        const oldFiles = session.messages.flatMap(m => m.attachments || []);
-        const have = new Set(ctx.attachments.map(a => a.id));
-        const missing = oldFiles.filter(a => !have.has(a.id) && have.add(a.id));
-        ctx.attachments.push(...missing);
-        if (ctx.messages[0]) ctx.messages[0].attachments = [...(ctx.messages[0].attachments || []), ...missing];
-        const notes = missing.map(a => attachments.note(session.id, a, p.type === 'cli')).join('\n\n');
-        if (notes) { ctx.transcript += '\n\n' + notes; ctx.messages[0].content += '\n\n' + notes; ctx.chars = ctx.transcript.length; }
-      }
-      ctx.toolArgs = tx.args;
+      const info = { sent: ctx.chars, full, resumed: !!ctx.resume, compact: contextMode === 'compact' && !!handoffs.base(session).handoff && !ctx.resume };
+      info.light = contextMode === 'compact' && !ctx.resume && !ctx.trimmed && handoffs.base(session).at < 0;
+      ctx.toolArgs = tx.args; ctx.info = info;
       emit({ type: 'model', model: part.model, effort: p.effort || '' });
-      emit({ type: 'context', sent: ctx.chars, full, resumed: !!ctx.resume, compact: contextMode === 'compact' && !!session.handoff && !ctx.resume });
+      emit({ type: 'context', ...info });
       if (isCooling(p.id) && cfg.autoSwitch) request({ reason: 'This AI is waiting for its usage to reset', resetAt: cooldowns[p.id] });
       if (!ac.signal.aborted) { await poll(); quotaTimer = setInterval(poll, 30000); }
       if (ac.signal.aborted) throw new ProviderError('cancelled', 'Stopped.');
@@ -238,16 +279,22 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
         else delete seen[key];
       }
       usage.record({ providerId: p.id, model: r.model, inChars: ctx.chars, outChars: r.text.length, ok: true, tokens: r.usage });
-      return { provider: p, text: r.text, thoughts: r.thoughts || '', model: r.model, effort: r.effort, notices, activity, ctxInfo: { sent: ctx.chars, full, resumed: !!ctx.resume, compact: contextMode === 'compact' && !!session.handoff && !ctx.resume } };
+      return { provider: p, text: r.text, thoughts: r.thoughts || '', model: r.model, effort: r.effort, notices, activity, ctxInfo: info };
     } catch (e) {
       if (signal.aborted || (e.kind === 'cancelled' && !transfer)) {
         const err = new ProviderError('cancelled', 'Stopped.');
-        err.partial = { provider: p, text: part.text.trim(), thoughts: part.thoughts.join('\n\n'), activity, model: part.model, ctxInfo: ctx ? { sent: ctx.chars, resumed: !!ctx.resume } : undefined,
+        err.partial = { provider: p, text: part.text.trim(), thoughts: part.thoughts.join('\n\n'), activity, model: part.model, ctxInfo: ctx ? ctx.info : undefined,
           seen: part.sid && seen ? { key, entry: { sid: part.sid, sys: hash(sys), folder, model: part.model, contextMode, at: Date.now() } } : null };
         throw err;
       }
       const kind = e.kind || 'error';
-      if (seen) delete seen[key];
+      if (seen) {
+        // Its own session still knows everything up to here. If it comes back later, it only needs what happened since.
+        // If it stopped before doing anything, it may not have read the chat, so only an older session counts.
+        const worked = part.text || part.thoughts.length || activity.length;
+        const mine = part.sid && known && worked ? { sid: part.sid, sys: hash(sys), folder, lastId: known, model: part.model, contextMode, at: Date.now() } : saved;
+        if ((transfer || kind === 'limit') && mine) seen[key] = mine; else delete seen[key];
+      }
       if (!transfer && ctx && ctx.resume && FRESH_ON.has(kind) && !freshRetry.has(p.id) && !part.text && !activity.length) {
         freshRetry.add(p.id); emit({ type: 'info', text: `${p.name} could not resume. Rebuilding the selected chat context.` }); p = providerById(cfg, p.id); continue;
       }
@@ -265,18 +312,18 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
         contextMode = transfer.contextMode === 'full' ? 'full' : 'compact';
         session.contextMode = contextMode; store.saveSession(session);
         if (overrides) overrides[transfer.providerId] = { model: transfer.model || '', effort: transfer.effort || '' };
-        freshRetry.add(transfer.providerId);
+        if (transfer.providerId === p.id) freshRetry.add(p.id); // the user wants this AI to start again with less
       }
       const next = transfer && transfer.providerId ? providerById(cfg, transfer.providerId) : cfg.autoSwitch && kind !== 'context' ? pickNext(cfg, tried) : null;
-      // Always persist a checkpoint at a limit, even if all other AIs are unavailable.
-      if (contextMode === 'compact' || transfer || kind === 'limit') await checkpoint(session, p, transfer ? transfer.reason : e.message, signal, emit);
+      // Also without a next AI, so the work is ready for whoever continues. The full chat needs no checkpoint: everything is in it.
+      if (contextMode === 'compact') await checkpoint(session, p, transfer ? transfer.reason : e.message, signal, emit, { from: summaryFrom(cfg, next || p), next, ask: !!transfer || !['limit', 'auth', 'missing'].includes(kind) });
       if (signal.aborted) throw new ProviderError('cancelled', 'Stopped.');
       if (!next) {
         const err = new ProviderError(transfer ? 'paused' : kind, transfer ? `Work saved. ${transfer.reason}. Choose another AI and send Continue when ready.` : attempts.join('\n'));
         err.providerName = p.name; throw err;
       }
       if (ctxOpts.onLeg) await ctxOpts.onLeg(p, kept);
-      const n = { text: `${p.name}: ${transfer ? transfer.reason : KIND_TEXT[kind] || 'failed'}. Work saved, continuing with ${next.name} using ${contextMode === 'full' ? 'the full chat' : 'a compact handoff'}.`, kind: 'handoff', pid: p.id };
+      const n = { text: `${p.name}: ${transfer ? transfer.reason : KIND_TEXT[kind] || 'failed'}. Work saved, continuing with ${next.name} using ${contextMode === 'full' ? 'the full chat' : handoffs.base(session).handoff ? 'a compact handoff' : 'the chat'}.`, kind: 'handoff', pid: p.id };
       notices.push(n); emit({ type: 'switch', ...n, to: next.id });
       p = next;
     } finally {
@@ -491,7 +538,7 @@ async function compact(sessionId) {
   let teamBoard = [];
   try {
     const ask = 'Write a compact but complete summary of our whole conversation so far, so another assistant can continue without losing anything important: goal, key facts and decisions, files and code involved, open questions, and what was being worked on last. Output only the summary. Do not change any files.';
-    const r = await runWithFailover(session, session.providerId, { emit: () => {}, signal: ac.signal, extraUser: ask, ctxOpts: { folder: session.folder, mode: 'ask', extraSystem: projects.contextFor(session.folder) } });
+    const r = await runWithFailover(session, session.providerId, { emit: () => {}, signal: ac.signal, extraUser: ask, ctxOpts: { noCheckpoint: true, folder: session.folder, mode: 'ask', extraSystem: projects.contextFor(session.folder) } });
     const f = store.getSession(sessionId);
     f.summary = { text: r.text, afterId: real[real.length - 1].id, by: r.provider.name, at: Date.now() };
     f.seen = {}; // the AIs start from the summary next time
@@ -521,4 +568,4 @@ async function oneShot(providerId, prompt, { model, effort, folder } = {}) {
   return { text: r.text, provider: r.provider.name };
 }
 
-module.exports = { handoff, undo, oneShot, send, cancel, compact, test, activeCooldowns, clearCooldowns, isRunning: id => running.has(id) };
+module.exports = { skipTable, handoff, undo, oneShot, send, cancel, compact, test, activeCooldowns, clearCooldowns, isRunning: id => running.has(id) };

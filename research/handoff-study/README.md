@@ -175,6 +175,68 @@ Same task, only compact handoffs, 10 endings, 22 requests. **All 10 scored 100%.
 
 This shows that the fix works in this task. One run per ending can't show how often a summary still goes wrong.
 
+## Saving tokens when switching
+
+What Codidor does when the next AI gets **a summary**, and where each rule comes from (22 December 2026).
+
+| Rule | Why |
+|---|---|
+| A short chat is passed on as it is. A summary is only written when more than about 6,000 tokens are new. | In our own run, Claude read 106,367 tokens after a summary of a short chat and 89,370 with the full one. [Beyond Token Savings](https://arxiv.org/abs/2609.32961) also found that compressing later kept more tasks solved. |
+| A long chat is summarized by the AI that did the work. | [The Handoff Tax](https://arxiv.org/abs/2608.24358): when a weaker Claude handed over to a stronger one, its summary cost $0.75 per task instead of $1.61 with the full history, and slightly more tasks were solved (71.8% instead of 69.2%). [Handoff Debt](https://arxiv.org/abs/2606.02875): notes instead of nothing saved about 60% of the tokens for the same model, and about 40% for one of two others. |
+| The last reply is passed on word for word, next to the summary. | Beyond Token Savings: keeping recent messages unchanged gave 6.7 to 8.7 points more solved tasks. |
+| The next summary updates the last one and reads only what is new. | Nothing is paid for twice. The user's old messages are still included (long ones shortened), because a summary of a summary could lose a decision. This part is our own choice, the papers didn't measure it. |
+| Old thinking and old steps that changed nothing are left out. Changed files and the last commands stay. | [The Complexity Trap](https://arxiv.org/abs/2508.21433): simply hiding old tool output halved the cost and worked as well as summaries. Handoff Debt: notes fail when the exact test command is missing. |
+| An AI that ran out continues its own session later. | It already knows the chat, so it only needs what happened since. |
+
+**Why 6,000 tokens?** A calculation, not a measurement. In our runs a summary cost Claude about 1,400 written tokens, which count about five times as much as read ones, plus reading the chat once. Text that stays in the chat is read again at every step, but from the cache at about a tenth of the price. With those numbers a summary pays off from about 15,000 tokens after one answer and from about 5,000 after five. Change `summaryFromTokens` in `config.json` to try another value.
+
+**Effect on what Codidor sends.** `tokens.js` replays the same made-up chats through the old and the new version, with fake AIs:
+
+| Chat | Tokens sent before | now | Change | Summaries before | now |
+|---|---|---|---|---|---|
+| Short chat, one switch | 3.1k | 1.9k | -37% | 1 | 0 |
+| Long chat (20 messages), one switch | 8.9k | 9.3k | 5% | 1 | 1 |
+| Two AIs taking turns, 20 messages | 24.8k | 19.3k | -22% | 1 | 0 |
+| Switch every 10 messages, 60 messages | 54.7k | 29.4k | -46% | 1 | 0 |
+| Plan runs out, back to the first AI later | 14.0k | 8.2k | -42% | 2 | 0 |
+| AI with an API key, 20 messages, no switch | 134.4k | 79.9k | -41% | 19 | 1 |
+
+All together: 239.8k before, 148.0k now. Tokens are estimated as characters / 4.
+Every rule of the user reached every AI that answered.
+
+### Round table: does it save tokens when the AIs agree on a summary?
+
+**No, it costs more.** Every AI at the table has to read something. It can make a summary better, so Codidor keeps it as small as possible (from the abstracts of these papers, not read in full):
+
+| Rule | Why |
+|---|---|
+| One AI writes, the others only check, one round. | [GroupDebate](https://arxiv.org/abs/2409.14051): debates between several AIs were more accurate but could cost up to about 100 times the tokens. [The Cost of Consensus](https://arxiv.org/abs/2605.00914): open debate between copies of one model was often no better than one model checking itself. |
+| Only when a summary is written anyway, so never in short chats. | [iMAD](https://arxiv.org/abs/2511.11306): debating only when needed saved up to 92% of the tokens. |
+| The writer decides on the changes, there is no vote by everyone. | [Multi-LLM Text Summarization](https://arxiv.org/abs/2412.15487): several models beat one, and one judge needed far fewer tokens than everyone judging. |
+| The checking AIs get your messages, the changed files and the last reply, not the whole chat. | Our own choice, to save tokens. They can notice a lost decision, but not every mistake about older steps. |
+
+The same chats with fake AIs, where one AI always suggests a change, so the writer always has to decide too:
+
+| Chat | Without round table | With | Extra | Extra questions to AIs |
+|---|---|---|---|---|
+| Long chat (20 messages), one switch | 9.3k | 16.8k | 7.5k | 3 |
+| AI with an API key, 20 messages, no switch | 79.9k | 86.8k | 7.0k | 3 |
+| The other four chats | no summary, so no round table | | 0 | 0 |
+
+Each question also starts that AI's own tool. In our real runs a short question made Claude read about 3,400 tokens and ChatGPT about 13,200 in total. Whether the round table makes handoffs between Claude, ChatGPT and Gemini better has not been measured. Turn it off with `roundTable: false` in `config.json`, or in the app.
+
+### What these numbers don't show
+
+- This counts the text Codidor sends, including requests for summaries. It isn't what a plan is charged: the AI's own steps, like reading files, come on top and are usually much more.
+- The fake summaries keep every rule they are given. So this shows that Codidor passes everything on, not that a real AI writes it all down.
+- **Not measured yet:** the new rules with real AIs. The study itself always writes a summary for "compact", so its older results stay comparable.
+- The papers compared models of the same company or open models, on programming benchmarks. None of them switched between Claude, ChatGPT and Gemini.
+
+```
+git archive -o old.tar <old commit> src package.json     # unpack it into a folder next to a node_modules
+node research/handoff-study/tokens.js <that folder>
+```
+
 ## Next steps
 
 - [x] Fix the missing messages in long compact handoffs

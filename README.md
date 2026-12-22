@@ -36,9 +36,13 @@ That means:
 
 If an AI hits its limit, isn't signed in, or fails, the next AI in your list answers instead. A small marker in the chat shows where the switch happened, and the line on the left changes color with each AI.
 
-The AIs don't just see each other's answers. They also get each other's thought process and a list of what was done (files read and changed, commands run), so the next one doesn't redo work or guess why something was done.
+The AIs don't just see each other's answers. They also get the thinking behind the last answer and a list of what was done (files read and changed, commands run), so the next one doesn't redo work or guess why something was done. With **The full chat** (in the **+** menu) they get the thinking behind every answer.
 
 To save tokens, nothing is sent twice. When an AI answers again, it continues its own session and only gets what's new since its last reply, for example what ChatGPT did in between. It still knows the whole chat. Each answer shows how many tokens were sent and how many were saved. You can turn this off in Settings.
+
+Switching is kept cheap too, based on [published research](research/handoff-study/README.md#saving-tokens-when-switching): a short chat is passed on as it is, because a summary would cost more than it saves. Only a long one is summarized, and the next summary updates the last one instead of reading everything again. Your own messages are always included when a summary is written.
+
+**Round table.** When a long chat is summarized, one AI writes the summary and up to two others check it once. Each says why it agrees or what it would change, and the writer accepts or rejects every change with a reason. You see this live in the chat, can press **Skip**, and can open the result later. This makes a summary more careful, not cheaper: it adds roughly 7,000 tokens of text per summary, plus what each AI needs to start. You can turn it off in the **+** menu or in Settings.
 
 ## What's in it
 
@@ -47,8 +51,8 @@ To save tokens, nothing is sent twice. When an AI answers again, it continues it
 **Chat.** You pick the AI, model and effort in one place. Each message has a permission level:
 
 - Ask: the AI only answers
-- Edit: it can change files in your folder
-- Full: it can also run commands like builds and tests
+- Edit files: it can change files in your folder
+- Full access: it can also run commands like builds and tests
 
 You can see every file it reads or edits and every command it runs while it works. If it goes the wrong way, just type a correction and press Enter: Codidor stops it, keeps everything it did and wrote so far, and sends your message. The Stop button keeps its work too, and **Continue** lets it carry on.
 
@@ -58,9 +62,9 @@ You can see every file it reads or edits and every command it runs while it work
 
 **Search.** Ctrl+Shift+F searches all files in your project, with match case, whole word, regex and file filters. Click a result to jump to that line. In the Chats view you can search all your chats, and Ctrl+F finds text inside the open chat. The **Chat** button at the top right (or Ctrl+Alt+B) hides the chat when you want the whole screen for code.
 
-**Handoff.** When an AI's plan is almost used up (98% by default, you can change the reserve in Settings), Codidor stops it, saves what it had done, writes a short checkpoint and carries on with the next AI. Percentages only count when the provider reports them clearly, and some providers don't, so a single long request can still run into the limit first. You can also switch yourself in the middle of a task with **Switch now**, and choose **Compact handoff** or **Full chat** for how much the next AI gets.
+**Handoff.** When an AI's plan is almost used up (98% by default, you can change the reserve in Settings), Codidor stops it, saves what it had done, writes a short checkpoint and carries on with the next AI. Percentages only count when the provider reports them clearly, and some providers don't, so a single long request can still run into the limit first. You can also switch yourself in the middle of a task: pick another AI and click **Switch now**. In the **+** menu you choose whether the next AI gets a summary or the full chat.
 
-**Files and photos.** Click **+ Files**, drop files on the chat box or paste a screenshot. Up to 10 files per message, 20 MB each. Images go to the AIs that can see them, text files are sent as text.
+**Files and photos.** Click **+**, drop files on the chat box or paste a screenshot. Up to 10 files per message, 20 MB each. Images go to the AIs that can see them, text files are sent as text.
 
 **Projects.** A project is a folder plus a few instructions and files that every AI gets with every message, like "we use pnpm, tests are in Vitest". It works like a CLAUDE.md that ChatGPT and Gemini also read.
 

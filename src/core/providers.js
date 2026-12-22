@@ -150,7 +150,7 @@ function buildContext(session, provider, opts = {}) {
 function buildDelta(newMsgs, provider, opts = {}) {
   const now = nowText({ ...opts, canAct: provider.type === 'cli' && !!opts.folder });
   const own = m => m.stopped && m.providerId === provider.id;
-  const others = newMsgs.filter(m => m.role !== 'user' && !own(m));
+  const others = newMsgs.filter(m => m.checkpoint || (m.role !== 'user' && !own(m)));
   const lines = [];
   if (others.length) lines.push('(Codidor) Other assistants worked in this shared conversation since your last reply. Here is everything new, in order:', '');
   else if (newMsgs.some(own)) lines.push('(Codidor) The user stopped your last reply before it was finished. Here is what you had done so far, and what the user said after:', '');
@@ -478,4 +478,4 @@ function runProvider(p, ctx, opts) {
   }
 }
 
-module.exports = { codexSandbox, runProvider, buildContext, buildDelta, systemText, contextMessages, usable, ProviderError };
+module.exports = { turnText, codexSandbox, runProvider, buildContext, buildDelta, systemText, contextMessages, usable, ProviderError };

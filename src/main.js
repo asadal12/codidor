@@ -233,6 +233,7 @@ ipcMain.handle('attachments:pick', async (_e, id) => {
   return r.canceled ? [] : attachments.add(id, r.filePaths.map(p => ({ path: p })));
 });
 ipcMain.handle('attachments:open', (_e, id, fileId) => { shell.showItemInFolder(attachments.filePath(id, fileId)); return true; });
+ipcMain.handle('ai:skipTable', (_e, id) => engine.skipTable(id));
 ipcMain.handle('ai:cancel', (_e, id) => { engine.cancel(id); return true; });
 ipcMain.handle('changes:file', (_e, id, changeId, file) => { const s = store.getSession(id); if (!s) throw new Error('Chat not found'); return changes.versions(s, changeId, file); });
 ipcMain.handle('changes:undo', (_e, id, changeId, opts) => engine.undo(id, changeId, opts || {}));

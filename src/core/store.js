@@ -14,7 +14,14 @@ function init(dataDir) {
 
 const newId = () => Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
 const validId = id => typeof id === 'string' && /^[a-z0-9]{6,40}$/.test(id);
-function writeJson(file, obj) { const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8'); fs.renameSync(tmp, file); }
+/** Virus scanners and backup tools can lock a file for a moment on Windows. Try again before giving up, so no answer is lost. */
+function moveOver(from, to) {
+  for (let i = 0; ; i++) {
+    try { return fs.renameSync(from, to); }
+    catch (e) { if (i >= 9 || !/^(EPERM|EACCES|EBUSY)$/.test(e.code)) throw e; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20 + i * 20); }
+  }
+}
+function writeJson(file, obj) { const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8'); moveOver(tmp, file); }
 function readJson(file, fallback) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return fallback; } }
 
 function loadConfig() {

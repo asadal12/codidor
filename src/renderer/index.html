@@ -168,7 +168,7 @@
     <header class="chead">
       <input id="chatTitle" value="New chat" spellcheck="false" aria-label="Chat title">
       <button class="tbtn" id="btnHistory" title="Chat history"><span data-icon="history"></span></button>
-      <button class="tbtn" id="btnCompact" title="Compact: summarize older messages to save context"><span data-icon="compress"></span></button>
+      <button class="tbtn hidden" id="btnCompact" title="Shorten this chat"><span data-icon="compress"></span></button>
       <button class="tbtn" id="btnChatFind" title="Find in this chat (Ctrl+F)"><span data-icon="search"></span></button>
       <button class="tbtn" id="btnNewChat" title="New chat"><span data-icon="plus"></span></button>
       <button class="tbtn" id="btnHideChat" title="Hide the chat (Ctrl+Alt+B)"><span data-icon="panelRight"></span></button>
@@ -189,28 +189,20 @@
     </div>
     <footer id="composer">
       <div id="liveBar" class="live-bar hidden" role="status" aria-live="polite"></div>
+      <button id="btnHandoff" class="handoff-now hidden" title="Stops the AI, keeps its work, and lets the other one continue"></button>
       <div id="teamBar" class="team-bar hidden"></div>
       <div class="compose-card">
         <div id="attach" class="attach hidden"></div>
         <div id="attachmentTray" class="attachment-tray" aria-label="Attached files"></div>
         <div id="slashMenu" class="slash-menu hidden" role="listbox" aria-label="Commands"></div>
-        <textarea id="input" rows="2" placeholder="Ask, or describe a change…"></textarea>
+        <textarea id="input" rows="2" placeholder="Ask anything, or describe a change"></textarea>
         <div class="compose-bar">
-          <button id="aiChip" class="chip ai-chip" title="AI, model and effort"></button>
-          <div id="modeSeg" class="seg" role="radiogroup" aria-label="Permission">
-            <button data-mode="ask" title="Answers only, changes nothing">Ask</button>
-            <button data-mode="edit" title="May edit files in this folder">Edit</button>
-            <button data-mode="full" title="May edit files and run commands">Full</button>
-          </div>
-          <div class="brk"></div>
-          <button id="btnAttach" class="chip" title="Attach photos or files, or drop files or paste a photo here" aria-label="Attach photos or files">+ Files</button>
-          <label class="context-choice" title="Choose what a model receives when taking over">Context <select id="handoffContext" aria-label="Model handoff context"><option value="compact">Compact handoff</option><option value="full">Full chat</option></select></label>
-          <button id="btnHandoff" class="chip hidden" title="Stop and save work, then continue with the selected AI and model">Switch now</button>
-          <span id="quotaStatus" class="meter" role="status"></span>
-          <button id="agentChip" class="chip" title="Agent for this message"></button>
-          <button id="btnTeam" class="chip" title="Subagents: work in parallel and report to the lead"></button>
+          <button id="btnPlus" class="round" title="Add files, agents and more" aria-label="Add files, agents and more" aria-haspopup="menu"><span data-icon="plus"></span></button>
+          <button id="modeChip" class="chip quiet" title="What the AI may do" aria-haspopup="menu"></button>
+          <button id="agentChip" class="chip hidden" title="Agent for this message"></button>
+          <button id="btnTeam" class="chip hidden" title="Agents that work in parallel and report to the lead"></button>
           <div class="spacer"></div>
-          <span id="ctxMeter" class="meter"></span>
+          <button id="aiChip" class="chip quiet ai-chip" title="AI, model and effort" aria-haspopup="menu"></button>
           <button id="send" class="send" title="Send (Enter)"><span data-icon="send"></span></button>
           <button id="stop" class="send stop hidden" title="Stop"><span data-icon="stop"></span></button>
         </div>
@@ -220,6 +212,7 @@
         <select id="mode"><option value="ask">Ask</option><option value="edit">Edit files</option><option value="full">Full access</option></select>
         <select id="agent"><option value="">No agent</option></select>
         <input type="checkbox" id="autoSwitch">
+        <select id="handoffContext"><option value="compact">Summary</option><option value="full">Full chat</option></select>
       </div>
     </footer>
   </aside>

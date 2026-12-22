@@ -53,7 +53,7 @@ function loadCore({ ref = 'HEAD', dir, dataDir, ais, fake }) {
   const store = req('store.js'), engine = req('engine.js'), models = req('models.js');
   store.init(dataDir); usage.init(dataDir); req('agents.js').init(dataDir); req('projects.js').init(dataDir);
   const cfg = req('defaults.js').defaultConfig();
-  Object.assign(cfg, { autoSwitch: false, proactiveHandoff: false, reuseSessions: true });
+  Object.assign(cfg, { autoSwitch: false, proactiveHandoff: false, reuseSessions: true, summaryFromTokens: 0, roundTable: false });
   cfg.providers = cfg.providers.filter(p => ais[p.id]).map(p => ({ ...p, model: ais[p.id].model || '', effort: ais[p.id].effort || '', timeoutSec: 900,
     env: p.id === 'claude' ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {} }));
   cfg.order = cfg.providers.map(p => p.id); cfg.defaultProvider = cfg.order[0];

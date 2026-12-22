@@ -26,7 +26,7 @@ const Chat = (() => {
   function renderAttachmentTray() {
     const tray = $('#attachmentTray'); tray.innerHTML = '';
     tray.append(attachmentNodes(pendingFiles(), id => { attachmentDrafts.set(session.id, pendingFiles().filter(a => a.id !== id)); renderAttachmentTray(); syncSendBtn(); }));
-    $('#btnAttach').disabled = attaching;
+    $('#btnPlus').classList.toggle('busy', attaching);
   }
   async function attachFiles(files) {
     if (attaching) return;
@@ -41,7 +41,6 @@ const Chat = (() => {
     } catch (e) { toast(clean(e)); }
     finally { attaching = false; renderAttachmentTray(); syncSendBtn(); }
   }
-  $('#btnAttach').onclick = () => attachFiles();
   const compose = $('.compose-card');
   compose.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); compose.classList.add('file-drop'); } });
   compose.addEventListener('dragleave', e => { if (!compose.contains(e.relatedTarget)) compose.classList.remove('file-drop'); });
@@ -59,7 +58,7 @@ const Chat = (() => {
     const b = $('#btnHandoff'); b.disabled = true;
     try {
       await C.ai.handoff(session.id, { providerId: $('#provider').value, model: $('#model').value.startsWith('__') ? '' : $('#model').value, effort: $('#effort').value, contextMode: $('#handoffContext').value });
-      status('Saving progress and switching models.');
+      status('Saving the work and switching…');
     } catch (e) { toast(clean(e)); }
     finally { b.disabled = false; }
   };
@@ -69,15 +68,18 @@ const Chat = (() => {
     const box = $('#messages');
     track(ev);
     if (ev.type === 'session') { session = ev.session; render(); }
-    else if (ev.type === 'handoff') { session.handoff = ev.checkpoint; render(); }
+    else if (ev.type === 'handoff') { tableNode = null; session.handoff = ev.checkpoint; const l = live && live.node; render(); if (l) { box.append(l); box.scrollTop = box.scrollHeight; } }
+    else if (ev.type === 'table') {
+      if (live) live.node.classList.add('hidden');
+      const n = tableLive(ev.table); if (tableNode) tableNode.replaceWith(n); else box.append(n); tableNode = n; box.scrollTop = box.scrollHeight;
+    }
     else if (ev.type === 'quota') {
       const windows = ev.windows.filter(w => typeof w.usedPercent === 'number');
       const most = windows.sort((a, b) => b.usedPercent - a.usedPercent)[0];
-      $('#quotaStatus').textContent = most ? `${Math.max(0, 100 - most.usedPercent).toFixed(1)}% plan left` : '';
-      $('#quotaStatus').title = windows.map(w => `${w.label}: ${Math.max(0, 100 - w.usedPercent).toFixed(1)}% remaining`).join('\n');
+      if (run) { run.quota = most ? `${Math.round(Math.max(0, 100 - most.usedPercent))}% of the plan left` : ''; paintBar(); }
     }
     else if (ev.type === 'team') {
-      teamBox = el('div', { class: 'teamrun' }, el('div', { class: 'tr-head' }, `👥 ${ev.members.length} subagent${ev.members.length > 1 ? 's' : ''} working in parallel…`));
+      teamBox = el('div', { class: 'teamrun' }, el('div', { class: 'tr-head' }, `${ev.members.length} agent${ev.members.length > 1 ? 's are' : ' is'} working…`));
       teamBox.dataset.rounds = ev.rounds || 1;
       for (const m of ev.members) teamBox.append(el('div', { class: 'tr-item', 'data-key': m.key }, el('i', { style: `background:${m.color || '#888'}` }), el('b', {}, m.name), el('span', { class: 'st' }, 'waiting…')));
       box.append(teamBox); box.scrollTop = box.scrollHeight;
@@ -90,14 +92,14 @@ const Chat = (() => {
       if (ev.state === 'done') { it.textContent = ev.round > 1 ? `✓ replied (${ev.provider})` : `✓ done (${ev.provider})`; it.className = 'st ok'; }
       if (ev.state === 'error') { it.textContent = '✗ ' + ev.text.slice(0, 120); it.className = 'st bad'; }
     }
-    else if (ev.type === 'round' && teamBox && ev.round > 1) { teamBox.querySelector('.tr-head').textContent = `👥 Round ${ev.round} of ${ev.of}: the subagents are reading each other's notes…`; }
-    else if (ev.type === 'context' && live) { live.ctx = ev; live.who.querySelector('.ctx').replaceWith(ctxTag(ev)); }
-    else if (ev.type === 'leadStart' && teamBox) { teamBox.querySelector('.tr-head').textContent = '👥 Subagents finished. The lead is combining their work…'; }
+    else if (ev.type === 'round' && teamBox && ev.round > 1) { teamBox.querySelector('.tr-head').textContent = `Round ${ev.round} of ${ev.of}: the agents are reading each other's notes…`; }
+    else if (ev.type === 'context' && live) { live.ctx = ev; live.node.classList.remove('hidden'); }
+    else if (ev.type === 'leadStart' && teamBox) { teamBox.querySelector('.tr-head').textContent = 'The agents are finished. The lead is combining their work…'; }
     else if (ev.type === 'start') {
       if (live) live.node.remove();
-      liveText = ''; $('#quotaStatus').textContent = '';
+      liveText = ''; if (run) run.quota = ''; running = { pid: ev.providerId, model: running && running.pid === ev.providerId ? running.model : '' }; syncHandoff();
       const body = el('div', { class: 'body' }, el('span', { class: 'typing' }, el('b'), el('b'), el('b')));
-      const who = el('div', { class: 'who' }, el('span', { style: `color:${ev.color}` }, ev.name), el('span', { class: 'mdl' }), el('span', { class: 'ctx' }), el('span', { class: 'time' }, 'working…'));
+      const who = el('div', { class: 'who' }, el('span', { style: `color:${ev.color}` }, ev.name), el('span', { class: 'mdl' }), el('span', { class: 'time' }, 'working…'));
       const acts = el('div', { class: 'activity live' });
       live = { node: el('div', { class: 'msg assistant', style: `--rail:${ev.color}` }, who, acts, body), body, who, acts, n: 0 };
       box.append(live.node); box.scrollTop = box.scrollHeight;
@@ -110,7 +112,7 @@ const Chat = (() => {
       live.who.querySelector('.time').textContent = `working… ${live.n} step${live.n > 1 ? 's' : ''}`;
       const near = box.scrollHeight - box.scrollTop - box.clientHeight < 200; if (near) box.scrollTop = box.scrollHeight;
     }
-    else if (ev.type === 'info') { box.append(el('div', { class: 'notice' }, el('span', {}, ev.text))); }
+    else if (ev.type === 'info') { box.insertBefore(el('div', { class: 'notice' }, el('span', {}, ev.text)), live && live.node.parentNode === box ? live.node : null); }
     else if (ev.type === 'delta' && live) {
       liveText += ev.text; live.who.querySelector('.time').textContent = 'writing…';
       if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!live) return; live.body.innerHTML = md(liveText); const near = box.scrollHeight - box.scrollTop - box.clientHeight < 200; if (near) box.scrollTop = box.scrollHeight; });
@@ -118,7 +120,7 @@ const Chat = (() => {
     else if (ev.type === 'reset') liveText = '';
     else if (ev.type === 'switch') { box.insertBefore(msgNode({ role: 'notice', content: ev.text, kind: ev.kind, pid: ev.pid }), live ? live.node : null); if (live) { live.node.remove(); live = null; } }
     else if (ev.type === 'done') {
-      live = null; teamBox = null; session = ev.session; App.cooldowns = ev.cooldowns || {};
+      live = null; teamBox = null; tableNode = null; session = ev.session; App.cooldowns = ev.cooldowns || {};
       renderProviders(); render(); renderList(); updateStatusAI();
       if (ev.error) toast('No AI could answer. The reason is in the chat.');
     }
@@ -224,7 +226,7 @@ const Chat = (() => {
   })();
 
   // ---------- live status: what the AI is doing right now ----------
-  let run = null, runTimer = 0;
+  let run = null, runTimer = 0, running = null, tableNode = null;
   const clock = ms => { const t = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s2 = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s2).padStart(2, '0'); };
   const ago = ms => { const t = Math.floor(ms / 1000); return t < 60 ? `${t}s` : `${Math.floor(t / 60)} min`; };
   const STEP_TEXT = { Read: 'Reading', Edit: 'Editing', MultiEdit: 'Editing', Write: 'Writing', NotebookEdit: 'Editing', Delete: 'Deleting', Run: 'Running', Search: 'Searching', Find: 'Looking for', Web: 'Searching the web for', Subagent: 'Running subagent', Plan: 'Planning', Skill: 'Using skill', MCP: 'Using tool', Think: 'Thinking:' };
@@ -240,6 +242,8 @@ const Chat = (() => {
     else if (ev.type === 'activity') { run.steps++; if (/Edit|Write|Delete/.test(ev.tool)) run.files.add(ev.detail); run.step = { tool: ev.tool, detail: ev.detail, at: now, running: true }; run.lastAt = now; run.wrote = false; }
     else if (ev.type === 'stepEnd' && run.step) { run.step.running = false; run.step.ok = ev.ok; run.step.endAt = now; run.lastAt = now; }
     else if (ev.type === 'delta') { run.lastAt = now; run.wrote = true; run.writingAt = now; }
+    else if (ev.type === 'table') { run.table = ev.table.phase; run.lastAt = now; }
+    else if (ev.type === 'handoff') run.table = null;
     else if (ev.type === 'done') { run = null; }
     paintBar();
     if (run && !runTimer) runTimer = setInterval(paintBar, 1000);
@@ -250,20 +254,21 @@ const Chat = (() => {
     if (!run) { bar.classList.add('hidden'); bar.innerHTML = ''; return; }
     const now = Date.now(), quiet = now - run.lastAt;
     let what;
-    if (run.team && !run.team.lead) what = run.team.round > 1
+    if (run.table) what = { draft: 'Writing a summary for the handoff…', check: 'The other AIs are checking the summary…', decide: 'Deciding on the suggested changes…', done: 'The AIs agreed on the summary.' }[run.table];
+    else if (run.team && !run.team.lead) what = run.team.round > 1
       ? `Round ${run.team.round} of ${run.team.of}: the subagents are reading each other's notes (${run.team.done.size} of ${run.team.n} finished)`
       : `${run.team.n} subagents are working in parallel (${run.team.done.size} of ${run.team.n} finished)`;
     else if (run.wrote && now - run.writingAt < 4000) what = 'Writing…';
     else if (run.step && run.step.running) what = `${STEP_TEXT[run.step.tool] || run.step.tool} ${run.step.detail || ''} · ${clock(now - run.step.at)}`;
     else if (run.step) what = `${run.step.ok === false ? 'A step failed' : 'Finished'}: ${STEP_TEXT[run.step.tool] ? STEP_TEXT[run.step.tool].toLowerCase() : run.step.tool} ${run.step.detail || ''}${run.wrote ? '. It wrote an update and is still working.' : '. Deciding what to do next…'}`;
     else what = run.wrote ? 'It wrote an update and is still working.' : 'Starting and reading the chat…';
-    const counts = [run.steps ? `${run.steps} step${run.steps > 1 ? 's' : ''}` : '', run.files.size ? `${run.files.size} file${run.files.size > 1 ? 's' : ''} changed` : ''].filter(Boolean).join(' · ');
+    const counts = [run.steps ? `${run.steps} step${run.steps > 1 ? 's' : ''}` : '', run.files.size ? `${run.files.size} file${run.files.size > 1 ? 's' : ''} changed` : '', run.quota].filter(Boolean).join(' · ');
     if (run.steering) what = 'Stopping it. Everything it did so far is kept, then your message is sent…';
     const hint = quiet > 90000 ? `No new output for ${ago(quiet)}. It is still running: builds, installs and big tasks can take a while. Press Stop if you want to end it.` : '';
     bar.classList.remove('hidden'); bar.style.setProperty('--ai', run.color);
     bar.innerHTML = '';
     bar.append(...[
-      el('div', { class: 'lb-top' }, el('i', { class: 'lb-dot' }), el('b', {}, `${run.name} is working`), el('span', { class: 'lb-time' }, clock(now - run.t0)),
+      el('div', { class: 'lb-top' }, el('i', { class: 'lb-dot' }), el('b', {}, run.table ? 'Round table' : `${run.name} is working`), el('span', { class: 'lb-time' }, clock(now - run.t0)),
         counts ? el('span', { class: 'lb-count' }, counts) : null, el('div', { class: 'spacer' }),
         el('button', { class: 'small', title: 'Scroll to the answer that is being written', onclick: () => { const n = live && live.node; if (n) n.scrollIntoView({ block: 'end', behavior: 'smooth' }); else $('#messages').scrollTop = 1e9; } }, 'Show')),
       el('div', { class: 'lb-what', title: what }, what),
@@ -271,8 +276,8 @@ const Chat = (() => {
   }
 
   // ---------- rendering ----------
-  const ICON = { Read: '📖', Edit: '✏️', MultiEdit: '✏️', Write: '📝', NotebookEdit: '✏️', Delete: '🗑', Run: '▶', Search: '🔎', Find: '🔎', Web: '🌐', Subagent: '🤖', Plan: '☑', Skill: '🧩', MCP: '🔌', Think: '💭' };
-  const actLine = a => el('div', { class: 'act-line' + (a.tool === 'Subagent' ? ' sub' : '') }, el('span', { class: 'ai' }, ICON[a.tool] || '•'), el('b', {}, a.tool === 'Run' ? 'Ran' : a.tool), ' ', el('span', { class: 'ad' }, a.detail || ''));
+  const ICON = { Read: 'file', Edit: 'edit', MultiEdit: 'edit', Write: 'filePlus', NotebookEdit: 'edit', Delete: 'trash', Run: 'terminal', Search: 'search', Find: 'search', Web: 'globe', Subagent: 'agents', Plan: 'check', Skill: 'puzzle', MCP: 'plug', Think: 'spark' };
+  const actLine = a => el('div', { class: 'act-line' + (a.tool === 'Subagent' ? ' sub' : '') }, el('span', { class: 'ai', html: icon(ICON[a.tool] || 'info') }), el('b', {}, a.tool === 'Run' ? 'Ran' : a.tool), ' ', el('span', { class: 'ad' }, a.detail || ''));
   function activityBlock(list, open) {
     if (!list || !list.length) return null;
     const files = new Set(list.filter(a => /Edit|Write|Delete/.test(a.tool)).map(a => a.detail));
@@ -284,10 +289,41 @@ const Chat = (() => {
   /** How much Codidor sent for this answer. A continued session only gets what is new. */
   function ctxTag(c) {
     if (!c || !c.sent) return el('span', { class: 'ctx' });
-    const saved = (c.resumed || c.compact) && c.full > c.sent;
-    return el('span', { class: 'ctx' + (saved ? ' saved' : ''), title: c.compact ? `Compact handoff: task, progress, decisions and remaining work. Estimated text size ${ktok(c.sent)} tokens. Summaries can omit details; choose Full chat for complete history.` : saved
+    const saved = (c.resumed || c.compact || c.light) && c.full > c.sent;
+    return el('span', { class: 'ctx' + (saved ? ' saved' : ''), title: c.compact ? `Compact handoff: task, progress, decisions and remaining work. Estimated text size ${ktok(c.sent)} tokens. Summaries can omit details; choose Full chat for complete history.` : saved && c.light
+      ? `Codidor sent every message, but left out old thinking and old steps that changed nothing: about ${ktok(c.sent)} tokens instead of ${ktok(c.full)}. The chat is short, so a summary would cost more than it saves.` : saved
       ? `This AI continued its own session, so Codidor only sent what was new: about ${ktok(c.sent)} tokens instead of ${ktok(c.full)} for the whole chat. It still knows the whole chat.`
-      : `Codidor sent the whole chat: about ${ktok(c.sent)} tokens.` }, saved ? `${ktok(c.sent)} tok sent · saved ${ktok(c.full - c.sent)}` : `${ktok(c.sent)} tok sent`);
+      : `Codidor sent the whole chat: about ${ktok(c.sent)} tokens.` }, saved ? `${ktok(c.sent)} tokens sent, ${ktok(c.full - c.sent)} saved` : `${ktok(c.sent)} tokens sent`);
+  }
+
+  // ---------- round table: how the AIs agreed on a handoff ----------
+  const ROLE = { writer: 'wrote the summary', checker: 'checked it' };
+  const andList = l => l.length < 2 ? l.join('') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`;
+  const seat = (m, text) => el('div', { class: 'rt-seat ' + m.state, style: `--c:${m.color || 'var(--muted)'}` }, el('i', { html: icon({ agree: 'check', change: 'edit', absent: 'x' }[m.state] || (m.state === 'done' ? 'check' : 'spark')) }), el('div', { class: 'rt-say' }, el('b', {}, m.name), ' ', el('span', {}, text)));
+  function tableLive(t) {
+    const doing = m => m.role === 'writer' ? (m.state === 'working' ? (t.phase === 'decide' ? 'is deciding on the suggestions…' : 'is writing the summary…') : 'wrote the summary')
+      : m.state === 'waiting' ? 'will check it' : m.state === 'working' ? 'is checking it…' : m.state === 'agree' ? 'agrees' : m.state === 'change' ? 'suggests a change' : 'is not taking part';
+    return el('div', { class: 'roundtable live', role: 'status' },
+      el('div', { class: 'rt-head' }, el('span', { html: icon('table') }), el('b', {}, 'The AIs are agreeing on a summary'), el('div', { class: 'spacer' }),
+        t.phase === 'check' || t.phase === 'decide' ? el('button', { class: 'small', title: 'Continue right away with the summary as it is', onclick: e => { e.target.disabled = true; C.ai.skipTable(session.id); } }, 'Skip') : null),
+      ...t.members.map(m => { const n = seat(m, doing(m)); if (m.reason) n.querySelector('.rt-say').append(el('p', {}, m.reason)); return n; }));
+  }
+  /** The saved handoff, at the place in the chat where it happened. Short at first, everything else on click. */
+  function handoffCard(h) {
+    const t = h.table, by = h.by || (App.prov(h.providerId) || {}).name || 'an AI', here = t ? t.members.filter(m => m.state !== 'absent') : [];
+    const title = !h.generated ? 'Handoff notes saved' : here.length > 1 ? `${andList(here.map(m => m.name))} agreed on this summary` : `Summary by ${by}`;
+    const yes = t ? t.changes.filter(c => c.accepted).length : 0;
+    const sub = !h.generated ? 'What was recorded in this chat' : t && here.length > 1 ? (t.changes.length ? `${yes} of ${t.changes.length} suggested change${t.changes.length > 1 ? 's' : ''} accepted` : 'No changes needed') : 'For the AI that continues';
+    const body = el('div', { class: 'rt-body' });
+    if (t) {
+      if (t.why) body.append(el('h5', {}, 'Why this summary'), el('p', {}, t.why));
+      body.append(el('h5', {}, 'Who said what'), ...t.members.map(m => { const n = seat(m, m.role === 'writer' ? ROLE.writer : { agree: 'agreed', change: 'suggested a change', absent: 'did not take part' }[m.state] || ROLE.checker); if (m.reason) n.querySelector('.rt-say').append(el('p', {}, m.reason)); return n; }));
+      if (t.changes.length) body.append(el('h5', {}, 'Suggested changes'), ...t.changes.map(c => el('div', { class: 'rt-change' + (c.accepted ? '' : ' no') }, el('span', { class: 'rt-tag' }, c.accepted ? 'Accepted' : 'Rejected'), el('div', {}, el('span', { class: 'rt-text' }, c.text), el('p', {}, [`${c.by}: ${c.why || 'no reason given'}`, c.reason].filter(Boolean).join(' → '))))));
+    }
+    body.append(el('h5', {}, h.generated ? 'The summary' : 'The notes'), el('div', { class: 'body', html: md(h.text) }));
+    const used = t ? t.tokens : h.tokens;
+    body.append(el('p', { class: 'muted small' }, [`Reason: ${h.reason}`, used ? `About ${ktok(used * 4)} tokens were used for this` : ''].filter(Boolean).join(' · ')));
+    return el('details', { class: 'roundtable checkpoint' }, el('summary', {}, el('span', { html: icon(here.length > 1 ? 'table' : 'switch') }), el('span', { class: 'rt-title' }, el('b', {}, title), el('small', {}, sub)), el('span', { class: 'rt-dots' }, ...here.map(m => el('i', { style: `background:${m.color || 'var(--muted)'}` }))), el('span', { class: 'rt-open', html: icon('chevronDown') })), body);
   }
   /** The AI's own reasoning. The other AIs get it too, so they know why things were done. */
   function thoughtBlock(t) {
@@ -313,7 +349,7 @@ const Chat = (() => {
       return el('div', { class: 'msg' }, d);
     }
     if (m.role === 'user') return el('div', { class: 'msg user' },
-      (m.file || m.agentId || m.team) ? el('div', { class: 'ufile' }, [m.file ? '📄 ' + App.base(m.file) : '', m.team ? `👥 team of ${m.team.length}` : ''].filter(Boolean).join('  ·  ')) : null,
+      (m.file || m.agentId || m.team) ? el('div', { class: 'ufile' }, [m.file ? App.base(m.file) : '', m.team ? `Team of ${m.team.length}` : ''].filter(Boolean).join('  ·  ')) : null,
       m.attachments && m.attachments.length ? attachmentNodes(m.attachments) : null,
       m.command ? el('div', { class: 'body' }, el('code', { class: 'cmd-chip' }, m.command.split(/\s/)[0]), ' ' + m.command.slice(m.command.split(/\s/)[0].length).trim()) : el('div', { class: 'body' }, m.content),
       m.command ? el('details', { class: 'activity' }, el('summary', {}, 'What the AI got'), el('div', { class: 'thought-text' }, m.content)) : null,
@@ -329,18 +365,19 @@ const Chat = (() => {
     if (m.error && /outdated/i.test(m.content)) actions.append(el('button', { class: 'primary', onclick: () => Accounts.update('claude') }, 'Update Claude Code'));
     if (m.error && /model/i.test(m.content)) actions.append(el('button', { onclick: () => { $('#model').focus(); toast('Pick a model in the list under the chat box.'); } }, 'Pick another model'));
     else if (m.error && /install|sign/i.test(m.content)) actions.append(el('button', { onclick: () => { document.body.classList.remove('side-hidden'); setView('accounts'); } }, 'Open AI accounts'));
-    return el('div', { class: 'msg assistant' + (m.error ? ' error' : '') + (m.stopped ? ' stopped' : '') },
+    if (!m.error && m.ctx) actions.append(ctxTag(m.ctx));
+    return el('div', { class: 'msg assistant' + (isLast ? ' last' : '') + (m.error ? ' error' : '') + (m.stopped ? ' stopped' : '') },
       el('div', { class: 'who' }, el('span', { style: `color:${m.error ? 'var(--danger)' : colorOf(m.providerId)}` }, m.error ? 'No answer' : (m.providerName || 'AI')),
         m.agentName ? el('span', { class: 'agent-tag', style: `border-color:${m.agentColor || 'var(--line)'}` }, m.agentName) : null,
-        m.mode && m.mode !== 'ask' && !m.error ? el('span', { class: 'mode-tag' }, m.mode === 'full' ? 'full access' : 'edit') : null,
+        m.mode === 'full' && !m.error ? el('span', { class: 'mode-tag' }, 'full access') : null,
         m.stopped ? el('span', { class: 'stop-tag', title: 'You stopped this answer. Everything it did and wrote so far is kept, and the next AI sees it.' }, m.handoff ? 'Handed off' : 'Stopped') : null,
-        el('span', { class: 'mdl' }, metaLine(m)), m.ctx ? ctxTag(m.ctx) : null,
+        el('span', { class: 'mdl' }, metaLine(m)),
         el('span', { class: 'time' }, m.at ? fmtTime(m.at) : '')),
       thoughtBlock(m.thoughts), activityBlock(m.activity), body, actions);
   }
   function render() {
     const box = $('#messages');
-    box.querySelectorAll('.msg, .notice, .teamrun, .checkpoint').forEach(n => n.remove());
+    box.querySelectorAll('.msg, .notice, .teamrun, .roundtable').forEach(n => n.remove());
     const msgs = session ? session.messages : [];
     $('#chatEmpty').classList.toggle('hidden', msgs.length > 0);
     $('#chatTitle').value = session ? session.title : 'New chat';
@@ -351,6 +388,7 @@ const Chat = (() => {
       const n = msgNode(m, i === lastA && lastA > lastU); n.dataset.id = m.id; nodes.push(n); box.append(n);
       if (m.changes) n.insertBefore(Changes.card(session, m, changesDone), n.querySelector(':scope > .actions'));
       if (session.summary && session.summary.afterId === m.id) box.append(el('div', { class: 'notice' }, el('span', { title: session.summary.text }, `Everything above is sent to the AIs as a summary written by ${session.summary.by}.`)));
+      if (session.handoff && session.handoff.afterId === m.id) box.append(handoffCard(session.handoff));
     });
     if (typeof Find !== 'undefined') setTimeout(() => Find.refresh(), 0);
     // Relay line: each stretch takes the color of the AI that answered it.
@@ -359,7 +397,6 @@ const Chat = (() => {
       const c = m.role === 'assistant' ? (m.error ? 'var(--danger)' : colorOf(m.providerId)) : m.role === 'subagent' ? colorOf(m.providerId) : colorAt(i);
       nodes[i].style.setProperty('--rail', c);
     });
-    if (session && session.handoff) box.append(el('details', { class: 'checkpoint' }, el('summary', {}, 'Model handoff: task, progress and next steps'), el('div', { class: 'muted small' }, session.handoff.reason + (session.handoff.generated ? ' · Model summary' : ' · Recorded activity checkpoint')), el('div', { class: 'body', html: md(session.handoff.text) })));
     renderAttachmentTray();
     updateMeter();
     colorize(box);
@@ -404,20 +441,48 @@ const Chat = (() => {
       el('span', { class: 'sub' }, [modelLabel, effort].filter(Boolean).join(' · ')), el('span', { html: icon('chevronDown') }));
     else chip.append(el('span', { class: 'label' }, 'Connect an AI'));
     chip.classList.toggle('warn', !!(p && App.cooling(p.id)));
-    // mode
-    const seg = $('#modeSeg'); const dis = $('#mode').disabled;
-    seg.classList.toggle('disabled', dis); seg.title = $('#mode').title;
-    seg.querySelectorAll('button').forEach(b => { b.classList.toggle('on', b.dataset.mode === $('#mode').value); b.disabled = dis && b.dataset.mode !== 'ask'; });
+    const mode = MODES.find(m => m.id === $('#mode').value) || MODES[0], mc = $('#modeChip'); mc.innerHTML = '';
+    mc.append(el('span', { html: icon(mode.icon) }), el('span', { class: 'label' }, mode.name), el('span', { html: icon('chevronDown') })); mc.dataset.mode = mode.id; mc.title = $('#mode').title;
     // agent
     const a = App.agents.find(x => x.id === $('#agent').value);
     const ac = $('#agentChip'); ac.innerHTML = '';
-    ac.append(el('span', { html: icon('person') }), a ? el('span', { class: 'label' }, a.name) : el('span', { class: 'sub' }, 'Agent'));
-    ac.classList.toggle('on', !!a);
+    if (a) ac.append(el('span', { html: icon('person') }), el('span', { class: 'label' }, a.name));
+    ac.classList.toggle('on', !!a); ac.classList.toggle('hidden', !a);
     if (a) ac.style.setProperty('--c', a.color || 'var(--accent)');
     const tb = $('#btnTeam'); tb.innerHTML = '';
-    tb.append(el('span', { html: icon('team') }), el('span', { class: team.size ? 'label' : 'sub' }, team.size ? `Team of ${team.size}` : 'Team'));
-    tb.classList.toggle('on', team.size > 0);
+    tb.append(el('span', { html: icon('team') }), el('span', { class: 'label' }, `Team of ${team.size}`));
+    tb.classList.toggle('on', team.size > 0); tb.classList.toggle('hidden', !team.size); syncHandoff();
     updateStatusAI();
+  }
+  const MODES = [
+    { id: 'ask', name: 'Ask', icon: 'info', d: 'Answers only. Changes nothing.' },
+    { id: 'edit', name: 'Edit files', icon: 'edit', d: 'Can change files in this folder. You can undo it.' },
+    { id: 'full', name: 'Full access', icon: 'terminal', d: 'Can also run commands, such as builds and tests.' }
+  ];
+  const tick = on => on ? el('span', { class: 'ck', html: icon('check') }) : null;
+  const popItem = (ic, t, d, on, run) => el('button', { class: 'pop-item' + (on ? ' sel' : ''), onclick: () => { Kit.closePopover(); run(); } }, ic ? el('span', { html: icon(ic) }) : null, el('span', { class: 'grow' }, el('span', { class: 't' }, t), d ? el('span', { class: 'd wrap' }, d) : null), tick(on));
+  function modePopover() {
+    Kit.popover($('#modeChip'), pop => {
+      pop.append(el('div', { class: 'pop-sec' }, 'What may the AI do?'));
+      const off = $('#mode').disabled;
+      for (const m of MODES) { const n = popItem(m.icon, m.name, m.d, m.id === $('#mode').value, () => { $('#mode').value = m.id; $('#mode').dataset.touched = '1'; renderChips(); }); n.disabled = off && m.id !== 'ask'; pop.append(n); }
+      if (off) pop.append(el('div', { class: 'pop-foot' }, $('#mode').title + '.'));
+    }, { place: 'top' });
+  }
+  function plusPopover() {
+    Kit.popover($('#btnPlus'), pop => {
+      const ctx = $('#handoffContext'), setCtx = v => { ctx.value = v; ctx.dispatchEvent(new Event('change')); setTimeout(plusPopover, 0); };
+      pop.append(popItem('import', 'Add photos or files', 'You can also drop them here or paste a photo', false, () => attachFiles()),
+        popItem('person', 'Use an agent', 'A role with its own instructions', false, () => setTimeout(agentPopover, 0)),
+        popItem('team', 'Work as a team', 'Several agents in parallel, one combines their work', false, () => { $('#teamBar').classList.remove('hidden'); renderTeam(); }),
+        popItem('command', 'Commands and skills', 'Or type / in the message box', false, () => { const i = $('#input'); if (!i.value) i.value = '/'; i.focus(); i.dispatchEvent(new Event('input')); }),
+        el('div', { class: 'pop-sep' }), el('div', { class: 'pop-sec' }, 'When another AI takes over, it gets'),
+        popItem('compress', 'A summary', 'Uses less of your plan. Short chats are still passed on whole.', ctx.value !== 'full', () => setCtx('compact')),
+        popItem('files', 'The full chat', 'Nothing is left out, but it uses more.', ctx.value === 'full', () => setCtx('full')));
+      const sw = el('label', { class: 'switch' }, el('input', { type: 'checkbox', checked: App.config.roundTable !== false, onchange: async e => { const cfg = JSON.parse(JSON.stringify(App.config)); cfg.roundTable = e.target.checked; App.config = await C.ai.saveConfig(cfg); } }), el('span'));
+      if (ctx.value !== 'full') pop.append(el('label', { class: 'pop-foot' }, sw, el('span', {}, el('b', {}, 'Round table'), el('span', { class: 'd wrap' }, 'The other AIs check each summary and say why. More careful, but uses more.'))));
+      if (session && session.messages.length > 1) pop.append(el('div', { class: 'pop-sep' }), popItem('compress', 'Shorten this chat', meter.text, false, compact));
+    }, { place: 'top' });
   }
   function aiPopover() {
     Kit.popover($('#aiChip'), pop => {
@@ -451,7 +516,7 @@ const Chat = (() => {
     }, { place: 'top' });
   }
   function agentPopover() {
-    Kit.popover($('#agentChip'), pop => {
+    Kit.popover($('#agentChip').classList.contains('hidden') ? $('#btnPlus') : $('#agentChip'), pop => {
       const cur = $('#agent').value;
       pop.append(el('div', { class: 'pop-item' + (!cur ? ' sel' : ''), onclick: () => { setSel('#agent', ''); Kit.closePopover(); } }, el('span', { class: 'grow' }, el('span', { class: 't' }, 'No agent'), el('span', { class: 'd' }, 'The AI answers as itself')), !cur ? el('span', { class: 'ck', html: icon('check') }) : null));
       if (App.agents.length) pop.append(el('div', { class: 'pop-sep' }));
@@ -463,7 +528,8 @@ const Chat = (() => {
   function setSel(sel, v) { const s = $(sel); if (![...s.options].some(o => o.value === v) && s.tagName === 'SELECT') s.append(el('option', { value: v }, v)); s.value = v; s.dispatchEvent(new Event('change')); }
   $('#aiChip').onclick = aiPopover;
   $('#agentChip').onclick = agentPopover;
-  $('#modeSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled) return; $('#mode').value = b.dataset.mode; $('#mode').dataset.touched = '1'; renderChips(); });
+  $('#modeChip').onclick = modePopover;
+  $('#btnPlus').onclick = plusPopover;
   $('#btnHistory').onclick = () => { document.body.classList.remove('side-hidden'); setView('chats'); };
   const SUGGEST = ['Explain how this project is structured', 'Find bugs in the open file', 'Write tests for the open file', 'Add a README for this project'];
   $('#suggest').append(...SUGGEST.map(t => el('button', { onclick: () => { $('#input').value = t; autosize(); $('#input').focus(); } }, t)));
@@ -552,8 +618,10 @@ const Chat = (() => {
     if (!canAct) $('#mode').value = 'ask'; else if (!$('#mode').dataset.touched) $('#mode').value = App.config.defaultMode || 'edit';
     renderChips();
   }
+  const meter = { text: '' };
+  /** How long the chat is, in plain words. Shown in the + menu. */
   function updateMeter() {
-    if (!session) { $('#ctxMeter').textContent = ''; return; }
+    meter.text = ''; if (!session) return;
     let msgs = session.messages.filter(m => (m.role === 'user' || m.role === 'assistant') && !m.error);
     let chars = 0;
     if (session.summary) { const i = msgs.findIndex(m => m.id === session.summary.afterId); if (i >= 0) { msgs = msgs.slice(i + 1); chars += session.summary.text.length; } }
@@ -565,16 +633,8 @@ const Chat = (() => {
     // If this AI has its own session for this chat, it only gets what is new next time.
     const s = session.seen && session.seen[pid]; const at = s ? msgs.findIndex(m => m.id === s.lastId) : -1;
     const next = at >= 0 && App.config.reuseSessions !== false ? msgs.slice(at + 1).reduce((a, m) => a + size(m), 0) : chars;
-    $('#ctxMeter').textContent = !chars ? '' : at >= 0 && next < chars ? `↻ ${next ? k(Math.round(next / 4)) + ' tok' : 'up to date'}` : `${k(Math.round(chars / 4))} tok`;
-    $('#ctxMeter').title = at >= 0 && next < chars
-      ? `${p ? p.name : 'This AI'} continues its own session, so the next message only sends what is new: about ${k(Math.round(next / 4))} tokens plus your message. The whole chat is ≈ ${k(Math.round(chars / 4))} tokens.`
-      : `The whole shared chat is ≈ ${k(Math.round(chars / 4))} tokens` + (max ? ` of ~${k(Math.round(max / 4))} for this AI` : '') + '. Use ⇊ to compact.';
-    $('#ctxMeter').style.color = max && chars > max * 0.8 ? 'var(--danger)' : '';
-    if ($('#handoffContext').value === 'compact' && session.handoff && !(at >= 0 && next < chars)) {
-      $('#ctxMeter').textContent = 'Compact handoff';
-      $('#ctxMeter').title = 'The next model receives the saved checkpoint, newer messages and attached files. Full chat sends the complete history if it fits. Token sizes are estimates, not billed usage.';
-      $('#ctxMeter').style.color = '';
-    }
+    if (!chars) return;
+    meter.text = `About ${k(Math.round(chars / 4))} tokens long.` + (at >= 0 && next < chars ? ` ${p ? p.name : 'This AI'} already knows ${next ? 'most of it' : 'all of it'}.` : max && chars > max * 0.8 ? ' That is nearly too long for this AI.' : '');
   }
   function updateAttach() {
     const p = Editor.activePath(); const a = $('#attach');
@@ -582,7 +642,7 @@ const Chat = (() => {
     a.classList.remove('hidden'); a.innerHTML = '';
     const sel = Editor.selection();
     a.append(el('label', { title: 'Tell the AI which file you are looking at' }, el('input', { type: 'checkbox', checked: a.dataset.off !== '1', onchange: e => { a.dataset.off = e.target.checked ? '' : '1'; } }),
-      ' 📄 ' + App.rel(p) + (sel ? ` (selection: ${sel.split('\n').length} lines)` : '')));
+      ' ' + App.rel(p) + (sel ? ` (selection: ${sel.split('\n').length} lines)` : '')));
   }
   function updateStatusAI() {
     const p = App.prov($('#provider').value);
@@ -616,8 +676,9 @@ const Chat = (() => {
     const bar = $('#teamBar'); bar.innerHTML = '';
     renderChips();
     if (bar.classList.contains('hidden')) return;
+    bar.append(el('button', { class: 'tbtn tb-close', title: 'Close', 'aria-label': 'Close', html: icon('x'), onclick: () => bar.classList.add('hidden') }));
     if (!App.agents.length) { bar.append(el('span', { class: 'muted' }, 'No agents yet. '), el('a', { href: '#', onclick: e => { e.preventDefault(); Agents.openEditor(); } }, 'Create one')); return; }
-    bar.append(el('span', { class: 'muted small' }, 'Subagents (run in parallel, read-only, report to the lead):'));
+    bar.append(el('span', { class: 'muted small' }, 'Who should work on it? They only read, and the lead combines their results.'));
     for (const a of App.agents) {
       const prov = a.ai && App.prov(a.ai);
       bar.append(el('label', { class: 'tchip' + (team.has(a.id) ? ' on' : ''), title: a.description || '' },
@@ -765,10 +826,17 @@ const Chat = (() => {
       if (steer !== null) { status(''); const t = steer; steer = null; const keep = input.value; sendText(t); if (keep.trim()) { input.value = keep; autosize(); } }
     }
   }
-  function setBusy(b) { busy = b; $('#btnHandoff').classList.toggle('hidden', !b); $('#quotaStatus').textContent = ''; syncSendBtn(); $('#input').placeholder = b ? 'Type to correct it. Enter stops it (its work is kept) and sends this instead.' : 'Ask, or describe a change…'; $('#stop').classList.toggle('hidden', !b); $('#btnCompact').disabled = b; document.body.classList.toggle('ai-busy', b); }
+  /** Another AI was picked while one is working: offer to switch right away. */
+  function syncHandoff() {
+    const p = App.prov($('#provider').value), b = $('#btnHandoff'), from = running && App.prov(running.pid), model = $('#model').value;
+    const other = busy && p && running && (p.id !== running.pid || (running.model && !model.startsWith('__') && model !== running.model));
+    b.classList.toggle('hidden', !other); if (!other) return;
+    b.innerHTML = ''; b.append(el('span', { html: icon('switch') }), el('span', {}, p.id === running.pid ? `Continue with the new model now` : `Switch to ${p.name} now`), el('small', {}, `${from ? from.name : 'The AI'}'s work is kept`));
+  }
+  function setBusy(b) { busy = b; if (b) running = { pid: $('#provider').value, model: $('#model').value }; else running = null; syncHandoff(); syncSendBtn(); $('#input').placeholder = b ? 'Type to correct it. Enter stops it (its work is kept) and sends this instead.' : 'Ask anything, or describe a change'; $('#stop').classList.toggle('hidden', !b);  document.body.classList.toggle('ai-busy', b); }
   async function compact() {
     if (!session || busy) return;
-    if (!confirm('Ask the selected AI to summarize this chat so far? Older messages are then sent as that summary, which saves context and usage for every AI.')) return;
+    if (!confirm('Shorten this chat? The selected AI writes a summary, and the AIs get that instead of the older messages. You can still read everything here.')) return;
     setBusy(true); status('Compacting chat…');
     try { await C.chats.patch(session.id, { providerId: $('#provider').value }); const r = await C.ai.compact(session.id); session = r.session; App.cooldowns = r.cooldowns || {}; render(); status('Chat compacted'); }
     catch (e) { toast('Compact failed: ' + clean(e)); }
@@ -806,7 +874,7 @@ const Chat = (() => {
     $('#provider').style.borderColor = colorOf(e.target.value); updateModeAvailability(); updateMeter();
     await loadModels(e.target.value); updateStatusAI();
     if (session && !busy) { session = await C.chats.patch(session.id, { providerId: e.target.value }); render(); }
-    if (busy) toast('AI selected. Click Switch now to save progress and continue with it.');
+    syncHandoff();
   };
   $('#autoSwitch').onchange = async e => {
     const cfg = JSON.parse(JSON.stringify(App.config)); cfg.autoSwitch = e.target.checked;
