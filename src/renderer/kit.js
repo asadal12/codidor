@@ -24,7 +24,8 @@ const Kit = (() => {
       { id: 'newproject', t: 'New project…', i: 'project', run: () => Projects.openEditor() },
       { id: 'projects', t: 'Show projects', i: 'project', run: side('projects') },
       { id: 'editproject', t: 'Edit this project…', i: 'project', run: () => { const p = Projects.current(); if (p) Projects.openEditor(p); else if (App.folder) Projects.openEditor({ name: App.base(App.folder), folder: App.folder }); else toast('Open a project first.'); } },
-      { id: 'open', t: 'Open folder…', k: 'Ctrl O', i: 'folderOpen', run: () => Explorer.openFolder() },
+      { id: 'memory', t: 'What your AIs remember…', i: 'spark', run: () => Memory.open() },
+    { id: 'open', t: 'Open folder…', k: 'Ctrl O', i: 'folderOpen', run: () => Explorer.openFolder() },
       { id: 'newfile', t: 'New file…', k: 'Ctrl N', i: 'filePlus', run: () => Editor.newUntitled() },
       { id: 'save', t: 'Save', k: 'Ctrl S', i: 'check', run: () => Editor.save() },
       { id: 'saveall', t: 'Save all', k: 'Ctrl Alt S', i: 'check', run: () => Editor.saveAll() },
@@ -143,7 +144,7 @@ const Kit = (() => {
 
   // ---------- title-bar menus ----------
   const MENUS = {
-    file: ['newproject', 'editproject', 'open', 'newfile', '-', 'save', 'saveall', 'close', '-', 'files', '-', 'settings', '-', { t: 'Quit', run: () => C.win.action('quit') }],
+    file: ['newproject', 'editproject', 'memory', 'open', 'newfile', '-', 'save', 'saveall', 'close', '-', 'files', '-', 'settings', '-', { t: 'Quit', run: () => C.win.action('quit') }],
     view: ['side', 'explorer', 'search', 'chats', 'agents', 'plugins', 'mcp', 'usage', '-', 'chat', 'term', 'chatfind', 'chatsearch', '-', 'theme-system', 'theme-dark', 'theme-light', '-', 'zoomin', 'zoomout', 'zoomreset', 'full'],
     ai: ['pickai', 'newchat', 'compact', 'changes', '-', 'mode-ask', 'mode-edit', 'mode-full', 'auto', '-', 'newagent', 'agentdoc', '-', 'accounts', 'usage'],
     help: ['help', { t: 'All commands…', k: 'Ctrl Shift P', run: () => open('>') }, '-', 'data', 'devtools', 'reload']

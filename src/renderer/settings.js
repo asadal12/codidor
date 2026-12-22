@@ -32,6 +32,7 @@ const Settings = (() => {
       el('label', { class: 'row' }, 'When another AI takes over, it gets', el('select', { onchange: e => draft.handoffContext = e.target.value }, ...[['compact', 'A summary (short chats are still passed on whole)'], ['full', 'The full chat']].map(([value, label]) => el('option', { value, selected: (draft.handoffContext || 'compact') === value }, label)))),
       el('label', { class: 'row' }, el('input', { type: 'checkbox', checked: draft.roundTable !== false, onchange: e => draft.roundTable = e.target.checked }), 'Round table: up to two other AIs check each summary and say why. More careful, but uses more of your plans. They get your messages, not the whole chat.'),
       el('label', { class: 'row' }, 'Skip an AI that ran out of usage for', el('input', { type: 'number', min: 1, value: draft.cooldownMinutes, style: 'width:80px', oninput: e => draft.cooldownMinutes = Number(e.target.value) }), 'minutes'),
+      el('label', { class: 'row' }, el('input', { type: 'checkbox', checked: draft.memory !== false, onchange: e => draft.memory = e.target.checked }), 'Project memory: new chats know what you decided in earlier chats of the same project'),
       el('label', { class: 'row' }, el('input', { type: 'checkbox', checked: draft.reuseSessions !== false, onchange: e => draft.reuseSessions = e.target.checked }), 'Save tokens: when an AI answers again, only send it what is new since its last reply (it keeps the rest in its own session)'),
       el('label', { class: 'row' }, 'Team agents may talk to each other for up to', el('input', { type: 'number', min: 1, max: 5, value: draft.teamRounds || 3, style: 'width:64px', oninput: e => draft.teamRounds = Math.max(1, Math.min(5, Number(e.target.value) || 1)) }), 'rounds'),
       el('label', { class: 'row' }, 'Default AI for new chats', defSel),
@@ -103,6 +104,8 @@ const Settings = (() => {
         el('div', { class: 'sheet-body', html: md(`**One conversation, many AIs.** Every chat keeps one shared history. Whichever AI you pick gets the whole conversation, including what the other AIs said, so it can continue where the last one stopped.
 
 **Using your subscriptions.** Subscriptions like Claude Pro, ChatGPT Plus and Google AI plans come with official coding apps (Claude Code, Codex and Antigravity) that sign in with your account. Under **AI accounts**, *Connect* installs the official app and opens its sign-in. After that, Codidor runs it in the background whenever you chat.
+
+**Memory.** When you decide something in a chat, Codidor keeps it for the project. New chats know it, whichever AI you use. File › What your AIs remember shows, changes and deletes the notes.
 
 **Auto-switch.** If an AI reports that it ran out of usage, is not signed in or fails, the next AI in your list answers instead, with the same context. AIs that ran out are skipped for a while (Settings).
 

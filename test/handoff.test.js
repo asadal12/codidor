@@ -216,7 +216,7 @@ test('the instruction is never read as a value of an option that takes a list', 
   for (const toolArgs of [['--tools', ''], ['--mcp-config', 'x.json'], ['--mcp-config', 'x.json', '--allowedTools', 'mcp__x__*']]) for (const model of ['', 'some-model']) {
     const r = await actual.runProvider(claude, { transcript: 'Hello', messages: [], toolArgs }, { mode: 'edit', model, effort: '', cwd: dir, scratchDir: dir });
     const args = JSON.parse(r.text), at = args.indexOf(toolArgs.at(-2));
-    assert.match(args.at(-1), /^Continue the shared conversation/);
+    assert.match(args.at(-1), /^The shared conversation is included here/);
     assert.equal(args[at + 1], toolArgs.at(-1)); assert.match(args[at + 2], /^--/, args.join(' '));
   }
 });

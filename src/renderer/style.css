@@ -749,3 +749,13 @@ body.light .msg.user .body { background: var(--bg-sunk); }
 .ph-on { display: flex; gap: 22px; align-items: center; } .ph-qr { width: 216px; height: 216px; padding: 8px; border-radius: var(--r-lg); background: #fff; flex: none; } .ph-qr svg { width: 100%; height: 100%; display: block; }
 .ph-on ol { margin: 0; padding-left: 20px; line-height: 1.6; } .ph-on li { margin-bottom: 6px; } .ph-count { color: var(--ok); font-weight: 600; } .ph-body details summary { cursor: pointer; color: var(--muted); } .ph-body details > div { margin-top: 10px; }
 @media (max-width: 640px) { .ph-on { flex-direction: column; } .ph-pick { grid-template-columns: 1fr; } }
+
+/* project memory */
+.noted { display: flex; align-items: flex-start; gap: 6px; max-width: 100%; margin: 6px 0 2px; padding: 4px 9px; border: 1px solid var(--line); border-radius: var(--r-sm); background: none; color: var(--muted); font-size: 12px; text-align: left; white-space: normal; }
+.noted:hover { color: var(--text); } .noted svg { width: 13px; height: 13px; margin-top: 2px; }
+.mem { display: flex; flex-direction: column; gap: 12px; padding: 14px 18px; } .mem p { margin: 0; }
+.mem-add { display: flex; gap: 8px; } .mem-add input { flex: 1; }
+.mem-list { display: flex; flex-direction: column; } .mem-list.off { opacity: .5; }
+.mem-row { display: flex; align-items: flex-start; gap: 4px; padding: 9px 2px; border-top: 1px solid var(--line); }
+.mem-text { flex: 1; min-width: 0; overflow-wrap: anywhere; } .mem-row textarea { flex: 1; resize: vertical; }
+.mem-empty { padding: 18px 4px; border-top: 1px solid var(--line); }

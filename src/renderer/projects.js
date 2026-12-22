@@ -36,6 +36,7 @@ const Projects = (() => {
     showMenu(x, y, [
       { label: 'Open', run: () => open(p) },
       { label: 'Edit project…', run: () => openEditor(p) },
+      { label: 'What your AIs remember…', run: async () => { await open(p); if (p.exists) Memory.open(); } },
       { label: C.platform === 'win32' ? 'Show in File Explorer' : 'Show in file manager', run: () => C.fs.reveal(p.folder) },
       '-',
       { label: 'Remove from projects (keeps the folder)', run: async () => { if (!confirm(`Remove "${p.name}" from your projects? The folder and its files stay where they are.`)) return; await C.projects.remove(p.id); render(); } }

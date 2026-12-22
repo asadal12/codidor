@@ -50,12 +50,13 @@ function preamble({ folder, canAct }) {
   if (folder) s += `\n\nThe user's project folder is: ${folder}` + (canAct ? ' (this is your current working directory).' : '.');
   return s;
 }
-function nowText({ activeFile, selection, mode, canAct, turnExtra }) {
+function nowText({ activeFile, selection, mode, canAct, turnExtra, remind }) {
   const out = [];
   if (turnExtra) out.push(turnExtra);
   if (canAct) out.push(MODE_TEXT[mode] || MODE_TEXT.ask);
   if (activeFile) out.push(`The file currently open in the editor: ${activeFile}`);
   if (selection) out.push(`The user has selected this code in that file:\n\`\`\`\n${selection.slice(0, 20000)}\n\`\`\``);
+  if (remind) out.push(remind);
   return out.join('\n');
 }
 
@@ -124,6 +125,7 @@ function buildContext(session, provider, opts = {}) {
   }
   let system = systemText(provider, opts);
   if (summary) system += `\n\nSummary of the earlier part of this conversation:\n${summary}`;
+  if (opts.memory) system += `\n\n${opts.memory}`;
   const now = nowText({ ...opts, canAct: provider.type === 'cli' && !!opts.folder });
   let used = system.length + now.length, start = merged.length;
   for (let i = merged.length - 1; i >= 0; i--) {
@@ -179,7 +181,7 @@ function agyConversation(cwd) {
   return '';
 }
 const ANSI_RE = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07/g;
-const INSTRUCTION_STDIN = 'Continue the shared conversation provided on standard input. Reply only to the final USER message.';
+const INSTRUCTION_STDIN = 'The shared conversation is included here, from standard input. Do what its final USER message asks and reply only to that message.';
 const MAX_ARG = 24000;
 
 /**
@@ -305,7 +307,7 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
         } else if (ev.type === 'result') {
           S.final = typeof ev.result === 'string' ? ev.result : S.text;
           if (ev.is_error || (ev.subtype && ev.subtype !== 'success')) S.err = ev.result || ev.subtype;
-          if (ev.usage) S.usage = { in: (ev.usage.input_tokens || 0) + (ev.usage.cache_read_input_tokens || 0) + (ev.usage.cache_creation_input_tokens || 0), out: ev.usage.output_tokens || 0 };
+          if (ev.usage) S.usage = { in: (ev.usage.input_tokens || 0) + (ev.usage.cache_read_input_tokens || 0) + (ev.usage.cache_creation_input_tokens || 0), out: ev.usage.output_tokens || 0, cached: ev.usage.cache_read_input_tokens || 0, written: ev.usage.cache_creation_input_tokens || 0 };
           if (ev.modelUsage) { const ks = Object.keys(ev.modelUsage); if (ks.length) S.model = ks.sort((a, b) => (ev.modelUsage[b].outputTokens || 0) - (ev.modelUsage[a].outputTokens || 0))[0]; }
         }
       } else {
@@ -318,7 +320,7 @@ function runCli(p, ctx, { onDelta, onActivity, signal, cwd, scratchDir, mode, mo
         else if (ev.type === 'item.started' && it.type === 'web_search') act('Web', it.query);
         else if (ev.type === 'item.started' && it.type === 'mcp_tool_call') act('MCP', `${it.server}.${it.tool}`);
         else if (ev.type === 'item.completed' && it.type === 'reasoning' && it.text) think(it.text);
-        else if (ev.type === 'turn.completed' && ev.usage) S.usage = { in: (ev.usage.input_tokens || 0), out: ev.usage.output_tokens || 0 };
+        else if (ev.type === 'turn.completed' && ev.usage) S.usage = { in: (ev.usage.input_tokens || 0), out: ev.usage.output_tokens || 0, cached: ev.usage.cached_input_tokens || 0 };
         else if (ev.type === 'turn.failed') S.err = (ev.error && ev.error.message) || 'Turn failed';
         else if (ev.type === 'error') S.err = ev.message || 'Error';
       }

@@ -17,6 +17,7 @@ const usage = require('./core/usage');
 const projects = require('./core/projects');
 const bridge = require('./core/bridge');
 const changes = require('./core/changes');
+const memory = require('./core/memory');
 
 let pty = null;
 try { pty = require('node-pty'); } catch (e) { console.error('Terminal unavailable:', e.message); }
@@ -218,7 +219,7 @@ ipcMain.handle('ai:saveConfig', (_e, body) => {
     if (p.type === 'cli' && !Array.isArray(p.args)) p.args = [];
   }
   const kept = {};
-  for (const k of ['proactiveHandoff', 'roundTable', 'reuseSessions']) if (typeof body[k] === 'boolean') kept[k] = body[k];
+  for (const k of ['proactiveHandoff', 'roundTable', 'reuseSessions', 'memory']) if (typeof body[k] === 'boolean') kept[k] = body[k];
   for (const [k, min, max] of [['handoffRemainingPercent', 1, 20], ['teamRounds', 1, 5]]) if (Number.isFinite(body[k])) kept[k] = Math.min(max, Math.max(min, body[k]));
   if (['compact', 'full'].includes(body.handoffContext)) kept.handoffContext = body.handoffContext;
   const cfg = Object.assign({}, old, kept, {
@@ -261,7 +262,7 @@ ipcMain.handle('chats:patch', (_e, id, patch) => {
   if (patch.clearSummary) s.summary = null;
   return store.saveSession(s);
 });
-ipcMain.handle('chats:delete', (_e, id) => { engine.cancel(id); store.deleteSession(id); return true; });
+ipcMain.handle('chats:delete', (_e, id) => { engine.cancel(id); const s = store.getSession(id); store.deleteSession(id); if (s) memory.forgetChat(s.folder, id); return true; });
 
 ipcMain.handle('state:get', () => store.loadState());
 ipcMain.handle('state:set', (_e, patch) => { const s = Object.assign(store.loadState(), patch); store.saveState(s); return s; });
@@ -289,7 +290,9 @@ ipcMain.handle('ai:models', async (_e, providerId, refresh) => {
 });
 
 ipcMain.handle('projects:list', () => projects.list());
-ipcMain.handle('projects:save', (_e, p) => projects.save(p));
+ipcMain.handle('projects:save', (_e, p) => { const old = projects.list().find(x => x.id === p.id), from = old && old.folder, saved = projects.save(p); try { memory.move(from, saved.folder); } catch (e) { console.error('Project memory:', e.message); } return saved; });
+ipcMain.handle('memory:get', (_e, folder) => memory.get(folder));
+ipcMain.handle('memory:edit', (_e, folder, change) => memory.edit(folder, change || {}));
 ipcMain.handle('projects:remove', (_e, id) => projects.remove(id));
 ipcMain.handle('projects:touch', (_e, folder) => projects.touch(folder));
 ipcMain.handle('projects:createFolder', (_e, name) => projects.createFolder(name));
@@ -371,7 +374,7 @@ app.whenReady().then(async () => {
   changes.clean();
   agents.init(store.dataDir());
   usage.init(store.dataDir());
-  projects.init(store.dataDir());
+  projects.init(store.dataDir()); memory.init(store.dataDir());
   mcp.init(store.dataDir());
   plugins.init(store.dataDir(), plat);
   agents.setExternal(() => plugins.agents());

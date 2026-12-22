@@ -8,6 +8,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const relayMod = require('./relay');
+const memory = require('./memory');
 
 const DEFAULT_PORT = 4789;
 const MAX_JSON_BODY = 32 * 1024 * 1024; // allows base64 photo/file attachments up to ~20 MB
@@ -380,7 +381,9 @@ async function handleApi(req, res, url) {
     }
     if (method === 'DELETE') {
       deps.engine.cancel(id);
+      const gone = deps.store.getSession(id);
       deps.store.deleteSession(id);
+      if (gone) memory.forgetChat(gone.folder, id);
       broadcast('sessions:changed', { id, deleted: true });
       return sendJson(res, 200, { ok: true });
     }

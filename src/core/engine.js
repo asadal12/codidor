@@ -15,6 +15,7 @@ const agents = require('./agents');
 const usage = require('./usage');
 const projects = require('./projects');
 const changes = require('./changes');
+const memory = require('./memory');
 
 /** Run one AI with its chosen model and effort. Retries without the effort flag if the tool doesn't know it. */
 async function runOne(p, ctx, opts, emit) {
@@ -68,9 +69,11 @@ const isAgy = p => p.type === 'cli' && (p.models === 'agy' || p.sessionFrom === 
  * Claude Code loads plugins itself (--plugin-dir); the others get the skills listed in the prompt.
  * Only the command-line AIs can use tools, so API providers get nothing here.
  */
-function toolsFor(p, folder, mode, scratchDir) {
+function toolsFor(p, folder, mode, scratchDir, memDir) {
   const out = { system: '', args: [], notes: [] };
   if (p.type !== 'cli') return out;
+  // The earlier chats of the project are outside its folder. ChatGPT may read there anyway.
+  if (memDir && (isClaudeCode(p) || isAgy(p))) out.args.push('--add-dir', memDir);
   try {
     ext();
     const pluginMcp = plugins.mcpServers();
@@ -204,9 +207,9 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
     const key = keyOf(p.id), part = { text: '', thoughts: [], sid: '', model: await models.resolveModel(p) }, activity = [];
     const scratchDir = store.scratch(session.id + (ctxOpts.scratchKey ? '-' + ctxOpts.scratchKey : ''));
     fs.mkdirSync(scratchDir, { recursive: true });
-    const tx = toolsFor(p, folder, ctxOpts.mode || 'ask', scratchDir);
+    const tx = toolsFor(p, folder, ctxOpts.mode || 'ask', scratchDir, folder && ctxOpts.memory ? memory.dirFor(folder) : null);
     for (const n of tx.notes) if (!noted.has(n)) { noted.add(n); emit({ type: 'info', text: n }); }
-    const extraSystem = [ctxOpts.extraSystem, tx.system].filter(Boolean).join('\n\n');
+    const extraSystem = [ctxOpts.extraSystem, folder && ctxOpts.memory === 'write' ? memory.HOW : '', tx.system].filter(Boolean).join('\n\n');
     const sys = systemText(p, { folder, extraSystem });
     const ac = new AbortController(); let transfer = null, ctx = null, full = 0, polling = false, quotaTimer = null, saved = null;
     const known = (session.messages.filter(usable).at(-1) || {}).id;
@@ -226,13 +229,13 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
     };
     const preserve = reason => {
       if (!part.text.trim() && !part.thoughts.length && !activity.length) return null;
-      const msg = { id: store.newId(), role: 'assistant', stopped: true, handoff: true, content: part.text.trim(), thoughts: part.thoughts.join('\n\n'), activity: [...activity], providerId: p.id, providerName: p.name, model: part.model, at: Date.now(), mode: ctxOpts.mode, stopReason: reason };
+      const msg = { id: store.newId(), role: 'assistant', stopped: true, handoff: true, content: memory.split(part.text).text.trim(), thoughts: part.thoughts.join('\n\n'), activity: [...activity], providerId: p.id, providerName: p.name, model: part.model, at: Date.now(), mode: ctxOpts.mode, stopReason: reason };
       session.messages.push(msg); store.saveSession(session); emit({ type: 'session', session }); return msg;
     };
     emit({ type: 'start', providerId: p.id, name: p.name, color: p.color });
     try {
       saved = seen && seen[key];
-      const fresh = { ...ctxOpts, folder, extraSystem, sessionId: session.id, contextMode, extraUser: ctxOpts.extraUserFresh !== undefined ? ctxOpts.extraUserFresh : extraUser };
+      const fresh = { ...ctxOpts, folder, extraSystem, remind: folder && ctxOpts.memory === 'write' ? memory.REMIND : '', memory: folder && ctxOpts.memory ? memory.index(folder, { canRead: p.type === 'cli' }) : '', sessionId: session.id, contextMode, extraUser: ctxOpts.extraUserFresh !== undefined ? ctxOpts.extraUserFresh : extraUser };
       const canResume = !freshRetry.has(p.id) && resumable(cfg, p, saved, sys, folder) && saved.model === part.model && saved.contextMode === contextMode;
       const previous = [...session.messages].reverse().find(m => m.role === 'assistant' && !m.error);
       const news = !canResume ? null : ctxOpts.newMessages ? ctxOpts.newMessages(saved) : newSince(session, saved.lastId); let long = false;
@@ -245,7 +248,7 @@ async function runWithFailover(session, startId, { emit, signal = new AbortContr
           await checkpoint(session, writer, 'Continuing with compact context', signal, emit, { from, next: p });
         }
       }
-      if (news) ctx = { ...buildDelta(handoffs.view({ messages: news, handoff: long ? session.handoff : null }, contextMode).messages, p, { ...fresh, extraUser }), resume: saved.sid };
+      if (news) ctx = { ...buildDelta(handoffs.view({ messages: news, handoff: long ? session.handoff : null }, contextMode).messages, p, { ...fresh, extraUser, turnExtra: [folder && ctxOpts.memory ? memory.news(folder, saved.at || 0, session.id) : '', ctxOpts.turnExtra].filter(Boolean).join('\n\n') }), resume: saved.sid };
       const fullSession = { ...session, summary: null };
       // Full size is an estimate of transmitted text, not the provider's billed usage.
       full = buildContext(fullSession, { ...p, maxContextChars: Number.MAX_SAFE_INTEGER }, { ...fresh, contextMode: undefined }).chars;
@@ -349,6 +352,14 @@ function undo(sessionId, changeId, opts = {}) {
   undoing = job.catch(() => {});
   return job;
 }
+/** The memory is an extra: when its files can't be read or written, the chat goes on without it. */
+const quiet = (fn, or) => { try { return fn(); } catch (e) { console.error('Project memory:', e.message); return or; } };
+const forget = (folder, msgId) => { if (folder) quiet(() => memory.dropMessage(folder, msgId)); };
+/** Take the notes for later out of an answer and save them. */
+function remember(session, r, msgId, asked) {
+  const { text, found } = memory.split(r.text); if (!found.length) found.push(...memory.ownWords(asked));
+  return { text: text || 'Noted.', notes: quiet(() => memory.add(session.folder, found, { sid: session.id, msg: msgId, by: r.provider.name }), []) };
+}
 const noRecord = new Set(); // folders where the user already knows that changes can't be recorded
 
 /** Send a message (or regenerate). emit(ev) streams progress. Resolves with the saved session. */
@@ -361,7 +372,7 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
   providerId = providerId || session.providerId || cfg.defaultProvider;
   const replaced = []; // the answer goes, but what it changed is still in the files
   if (retry) {
-    while (session.messages.length && session.messages[session.messages.length - 1].role !== 'user') { const m = session.messages.pop(); if (m.changes) replaced.unshift({ id: store.newId(), role: 'notice', content: `${m.providerName || 'The AI'} changed these files in the answer you replaced. The changes are still there.`, changes: m.changes, at: Date.now() }); }
+    while (session.messages.length && session.messages[session.messages.length - 1].role !== 'user') { const m = session.messages.pop(); forget(session.folder, m.id); if (m.changes) replaced.unshift({ id: store.newId(), role: 'notice', content: `${m.providerName || 'The AI'} changed these files in the answer you replaced. The changes are still there.`, changes: m.changes, at: Date.now() }); }
     if (!session.messages.length) throw new Error('Nothing to regenerate.');
   } else {
     content = String(content || '').trim();
@@ -404,8 +415,9 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
     const projText = projects.contextFor(session.folder);
     const extraSystem = [projText, agent ? roleText(agent) : ''].filter(Boolean).join('\n\n');
     const subMsgs = []; let turnExtra = ''; teamBoard = [];
+    const mem = quiet(() => { const on = memory.enabled(cfg, session.folder) && fs.existsSync(session.folder); if (on) memory.backfill(session.folder, store); return on; }, false);
     if (team && team.length) {
-      const board = await runTeam(session, team, { emit, signal: ac.signal, folder: session.folder, activeFile, selection, fallbackProvider: providerId, projText, userMsgId: userMsg.id, board: teamBoard });
+      const board = await runTeam(session, team, { emit, signal: ac.signal, folder: session.folder, activeFile, selection, fallbackProvider: providerId, projText, userMsgId: userMsg.id, board: teamBoard, mem });
       teamBoard = [];
       for (const n of board) subMsgs.push({ id: store.newId(), role: 'subagent', content: n.text, error: n.error || undefined, agentName: n.name, round: n.round, providerId: n.providerId, providerName: n.providerName, model: n.model, at: Date.now() });
       const ok = board.filter(n => !n.error);
@@ -420,11 +432,13 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
     }
     const replyId = store.newId();
     const r = await runWithFailover(session, providerId, { emit, signal: ac.signal, overrides, seen: session.seen,
-      ctxOpts: { contextMode: session.contextMode, folder: session.folder, activeFile, selection, mode, extraSystem: extraSystem.trim(), turnExtra, lastIdAfter: replyId, onLeg } });
+      ctxOpts: { contextMode: session.contextMode, folder: session.folder, activeFile, selection, mode, extraSystem: extraSystem.trim(), turnExtra, lastIdAfter: replyId, onLeg, memory: mem ? 'write' : '' } });
     const set = await changed();
     const notices = r.notices.map(n => ({ id: store.newId(), role: 'notice', content: n.text, kind: n.kind, pid: n.pid, at: Date.now() }));
-    const msg = { id: replyId, role: 'assistant', content: r.text, thoughts: r.thoughts || undefined, providerId: r.provider.id, providerName: r.provider.name, model: r.model || undefined, effort: r.effort || undefined, activity: r.activity && r.activity.length ? r.activity : undefined, ctx: r.ctxInfo, mode, agentName: agent ? agent.name : undefined, agentColor: agent ? agent.color : undefined, changes: set || undefined, at: Date.now() };
+    const kept = mem ? remember(session, r, replyId, userMsg.command ? '' : userMsg.content) : { text: r.text, notes: [] };
+    const msg = { id: replyId, role: 'assistant', content: kept.text, remembered: kept.notes.length ? kept.notes : undefined, thoughts: r.thoughts || undefined, providerId: r.provider.id, providerName: r.provider.name, model: r.model || undefined, effort: r.effort || undefined, activity: r.activity && r.activity.length ? r.activity : undefined, ctx: r.ctxInfo, mode, agentName: agent ? agent.name : undefined, agentColor: agent ? agent.color : undefined, changes: set || undefined, at: Date.now() };
     const saved = finalize([...subMsgs, ...notices, msg], { providerId: r.provider.id });
+    if (mem) quiet(() => memory.saveChat(saved));
     emit({ type: 'done', session: saved, cooldowns: activeCooldowns() });
     return saved;
   } catch (e) {
@@ -434,7 +448,7 @@ async function send({ sessionId, content, providerId, retry, mode, activeFile, s
       for (const n of teamBoard) out.push({ id: store.newId(), role: 'subagent', content: n.text, error: n.error || undefined, agentName: n.name, round: n.round, providerId: n.providerId, providerName: n.providerName, model: n.model, at: Date.now() });
       const pt = e.partial;
       if (pt && (pt.text || pt.thoughts || pt.activity.length)) {
-        out.push({ id: store.newId(), role: 'assistant', stopped: true, content: pt.text, thoughts: pt.thoughts || undefined, providerId: pt.provider.id, providerName: pt.provider.name, model: pt.model || undefined, effort: pt.provider.effort || undefined, activity: pt.activity.length ? pt.activity : undefined, ctx: pt.ctxInfo, mode, at: Date.now() });
+        out.push({ id: store.newId(), role: 'assistant', stopped: true, content: memory.split(pt.text).text, thoughts: pt.thoughts || undefined, providerId: pt.provider.id, providerName: pt.provider.name, model: pt.model || undefined, effort: pt.provider.effort || undefined, activity: pt.activity.length ? pt.activity : undefined, ctx: pt.ctxInfo, mode, at: Date.now() });
         if (pt.seen) session.seen[pt.seen.key] = Object.assign(pt.seen.entry, { lastId: userMsg.id });
       } else out.push({ id: store.newId(), role: 'notice', content: 'Stopped.', at: Date.now() });
     } else if (e.kind === 'paused') out.push({ id: store.newId(), role: 'notice', kind: 'handoff', content: e.message, at: Date.now() });
@@ -457,7 +471,7 @@ const DONE_RE = /^\W*done\W*$/i;
  * Later rounds: everyone gets the other agents' NEW notes and can answer, correct or ask (@Name),
  * or reply DONE. Stops when all are done. Agents continue their own session, so nobody reads a note twice.
  */
-async function runTeam(session, team, { emit, signal, folder, activeFile, selection, fallbackProvider, projText, userMsgId, board = [] }) {
+async function runTeam(session, team, { emit, signal, folder, activeFile, selection, fallbackProvider, projText, userMsgId, board = [], mem = false }) {
   const cfg = store.loadConfig();
   const list = team.map(id => agents.get(id, folder)).filter(Boolean).slice(0, 6);
   const maxRounds = list.length > 1 ? Math.max(1, Math.min(5, Number(cfg.teamRounds) || 1)) : 1;
@@ -478,7 +492,7 @@ async function runTeam(session, team, { emit, signal, folder, activeFile, select
     const handle = '@' + a.name.replace(/\s+/g, '');
     const extraSystem = `${projText ? projText + '\n\n' : ''}${roleText(a)}\n\nYou are working as a SUBAGENT for a lead assistant. The team: ${names}. Handle the user's latest request from the point of view of your role and write a concise, concrete report for the lead: findings, proposed changes (with file names and code where useful), risks. In later rounds you see the other subagents' notes and can reply to them; address one with their @Name. Your own name is ${handle}. Do NOT modify any files or run commands; the lead will make the changes.`;
     let extraUser;
-    let ctxOpts = { folder, activeFile, selection, mode: 'ask', extraSystem, scratchKey: a.slug, lastIdAfter: userMsgId, seenKey: id => `agent:${a.slug}:${id}` };
+    let ctxOpts = { folder, activeFile, selection, mode: 'ask', extraSystem, scratchKey: a.slug, memory: mem ? 'read' : '', lastIdAfter: userMsgId, seenKey: id => `agent:${a.slug}:${id}` };
     if (round > 1) {
       const others = board.filter(n => n.key !== a.id && !n.error);
       const fresh = others.filter(n => n.round === round - 1);

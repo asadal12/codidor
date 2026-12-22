@@ -9,7 +9,16 @@ const REPO = path.resolve(__dirname, '..', '..');
 const git = (...args) => execFileSync('git', args, { cwd: REPO, encoding: 'utf8', windowsHide: true, maxBuffer: 1 << 26 });
 const SUMMARY_SYSTEM = 'You summarize recorded work for a model handoff. Do not use any tools.';
 
+/** WORKTREE: the files as they are now, copied once and named after their content. For trying out a change before it is committed. */
+function snapshot(dir) {
+  const from = path.join(REPO, 'src', 'core'), files = fs.readdirSync(from).filter(f => f.endsWith('.js')).sort();
+  const id = require('node:crypto').createHash('sha1').update(files.map(f => f + fs.readFileSync(path.join(from, f), 'utf8')).join('\0')).digest('hex').slice(0, 12), root = path.join(dir, `core-files-${id}`);
+  fs.mkdirSync(root, { recursive: true }); for (const f of files) fs.copyFileSync(path.join(from, f), path.join(root, f));
+  return { commit: `files-${id}`, root };
+}
+
 function extract(ref, dir) {
+  if (ref === 'WORKTREE') return snapshot(dir);
   const commit = git('rev-parse', `${ref}^{commit}`).trim();
   const root = path.join(dir, `core-${commit.slice(0, 12)}`);
   if (!fs.existsSync(path.join(root, 'complete'))) {
@@ -21,7 +30,7 @@ function extract(ref, dir) {
 }
 
 /** fake: optional replacement for the AIs, (provider, ctx, opts) => result. Used by the tests. */
-function loadCore({ ref = 'HEAD', dir, dataDir, ais, fake }) {
+function loadCore({ ref = 'HEAD', dir, dataDir, ais, fake, memory = false }) {
   const { commit, root } = extract(ref, dir);
   const req = name => require(path.join(root, name));
   // Start clean, so the changes below never pile up when the engine is loaded twice.
@@ -40,7 +49,9 @@ function loadCore({ ref = 'HEAD', dir, dataDir, ais, fake }) {
   const providers = req('providers.js');
   const real = providers.runProvider;
   providers.runProvider = async (p, ctx, opts) => {
-    const c = { ai: p.id, model: opts.model || '', summary: ctx.system === SUMMARY_SYSTEM, resumed: !!ctx.resume, promptChars: ctx.chars, at: Date.now() };
+    const c = { ai: p.id, model: opts.model || '', summary: ctx.system === SUMMARY_SYSTEM, resumed: !!ctx.resume, promptChars: ctx.chars, at: Date.now(), session: path.basename(String(opts.scratchDir || '')), steps: [] };
+    const live = opts.onActivity;
+    opts = { ...opts, onActivity: a => { if (!a.tool.startsWith('_') && a.tool !== 'model' && a.tool !== 'Think') c.steps.push(`${a.tool} ${a.detail}`); if (live) live(a); } };
     if (c.summary) c.prompt = ctx.transcript; // to see what the summarizing AI was given; not kept in the results
     calls.push(c);
     try {
@@ -52,13 +63,14 @@ function loadCore({ ref = 'HEAD', dir, dataDir, ais, fake }) {
 
   const store = req('store.js'), engine = req('engine.js'), models = req('models.js');
   store.init(dataDir); usage.init(dataDir); req('agents.js').init(dataDir); req('projects.js').init(dataDir);
+  const mem = memory ? req('memory.js') : null; if (mem) mem.init(dataDir); // without init it is off
   const cfg = req('defaults.js').defaultConfig();
   Object.assign(cfg, { autoSwitch: false, proactiveHandoff: false, reuseSessions: true, summaryFromTokens: 0, roundTable: false });
   cfg.providers = cfg.providers.filter(p => ais[p.id]).map(p => ({ ...p, model: ais[p.id].model || '', effort: ais[p.id].effort || '', timeoutSec: 900,
     env: p.id === 'claude' ? { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } : {} }));
   cfg.order = cfg.providers.map(p => p.id); cfg.defaultProvider = cfg.order[0];
   store.saveConfig(cfg);
-  return { commit, root, store, engine, models, calls, platform: req('platform.js'), providers: cfg.providers };
+  return { commit, root, memory: mem, store, engine, models, calls, platform: req('platform.js'), providers: cfg.providers };
 }
 
 module.exports = { loadCore, SUMMARY_SYSTEM };

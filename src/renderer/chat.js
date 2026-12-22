@@ -115,7 +115,7 @@ const Chat = (() => {
     else if (ev.type === 'info') { box.insertBefore(el('div', { class: 'notice' }, el('span', {}, ev.text)), live && live.node.parentNode === box ? live.node : null); }
     else if (ev.type === 'delta' && live) {
       liveText += ev.text; live.who.querySelector('.time').textContent = 'writing…';
-      if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!live) return; live.body.innerHTML = md(liveText); const near = box.scrollHeight - box.scrollTop - box.clientHeight < 200; if (near) box.scrollTop = box.scrollHeight; });
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (!live) return; live.body.innerHTML = md(Memory.hide(liveText)); const near = box.scrollHeight - box.scrollTop - box.clientHeight < 200; if (near) box.scrollTop = box.scrollHeight; });
     }
     else if (ev.type === 'reset') liveText = '';
     else if (ev.type === 'switch') { box.insertBefore(msgNode({ role: 'notice', content: ev.text, kind: ev.kind, pid: ev.pid }), live ? live.node : null); if (live) { live.node.remove(); live = null; } }
@@ -373,7 +373,7 @@ const Chat = (() => {
         m.stopped ? el('span', { class: 'stop-tag', title: 'You stopped this answer. Everything it did and wrote so far is kept, and the next AI sees it.' }, m.handoff ? 'Handed off' : 'Stopped') : null,
         el('span', { class: 'mdl' }, metaLine(m)),
         el('span', { class: 'time' }, m.at ? fmtTime(m.at) : '')),
-      thoughtBlock(m.thoughts), activityBlock(m.activity), body, actions);
+      thoughtBlock(m.thoughts), activityBlock(m.activity), body, Memory.chip(m), actions);
   }
   function render() {
     const box = $('#messages');

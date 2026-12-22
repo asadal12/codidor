@@ -7,8 +7,8 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 
 function child() {
-  const [, , taskId, workspace, marker] = process.argv;
-  const { TASKS } = require('./tasks');
+  const [, , taskId, workspace, marker, tasks] = process.argv;
+  const { TASKS } = require(tasks);
   const cache = new Map();
   const load = rel => { if (!cache.has(rel)) cache.set(rel, require(path.join(workspace, rel))); return cache.get(rel); };
   const out = TASKS[taskId].checks(load).map(({ id, kind, run }) => {
@@ -18,14 +18,14 @@ function child() {
   process.stdout.write(`\n${marker}${JSON.stringify(out)}\n`);
 }
 
-function grade(taskId, workspace, timeoutMs = 20000) {
-  const { TASKS } = require('./tasks');
+function grade(taskId, workspace, timeoutMs = 20000, tasks = path.join(__dirname, 'tasks.js')) {
+  const { TASKS } = require(tasks);
   workspace = require('node:fs').realpathSync(workspace); // the temp folder is a link on a Mac, and the read permission needs the real path
   // The marker keeps anything the graded code prints from being read as a result.
   const marker = `@@${crypto.randomBytes(12).toString('hex')}@@`;
   const env = {}; for (const k of ['SystemRoot', 'windir', 'TEMP', 'TMP']) if (process.env[k]) env[k] = process.env[k];
   return new Promise(resolve => {
-    const p = spawn(process.execPath, ['--permission', `--allow-fs-read=${path.resolve(workspace)}`, `--allow-fs-read=${__dirname}`, __filename, taskId, path.resolve(workspace), marker], { cwd: workspace, env, windowsHide: true });
+    const p = spawn(process.execPath, ['--permission', `--allow-fs-read=${path.resolve(workspace)}`, `--allow-fs-read=${__dirname}`, `--allow-fs-read=${path.dirname(tasks)}`, __filename, taskId, path.resolve(workspace), marker, tasks], { cwd: workspace, env, windowsHide: true });
     let out = '', err = '';
     const t = setTimeout(() => p.kill(), timeoutMs);
     p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { err += d; });
